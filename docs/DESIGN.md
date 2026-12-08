@@ -1,0 +1,417 @@
+# Design: Order Promising & Inventory Control Tower
+
+> Status: **DRAFT**. Every decision marked **🟡 OPEN** needs an owner's call before we code it.
+> Decided items are marked **✅**.
+
+---
+
+## 1. What we are building (one paragraph)
+
+A planner tool for a small distribution business. Stock sits in a few warehouses (**on-hand**), more is on the way
+(**inbound receipts**), and customers place **orders**. For every order line the system decides *where* it ships from,
+*how much* can be covered (**allocated**), *how much is short* (**backordered**), and *when* it can ship
+(**promised date**) with a human-readable **reason**. Lines in trouble appear in an **exceptions queue**, where the
+planner can act. Every change is audited. Two AI helpers propose actions but never apply anything without a human click.
+
+---
+
+## 2. Glossary (say these the same way every time)
+
+| Term | Meaning |
+|---|---|
+| SKU | A product we stock (`sku_code`, e.g. `SKU-001`) |
+| Location | A warehouse (`HYD`, `BLR`, `PUN`) |
+| On-hand | Units physically in a location right now |
+| Receipt | An inbound shipment: SKU, location, qty, expected arrival, status |
+| Allocation | "These N units from this supply bucket are reserved for this order line" |
+| Supply bucket | One source of units: the on-hand of a location (available today) or one open receipt (available on its ETA) |
+| ATP | Available-to-promise = on-hand + open receipts − allocated. Also shown **time-phased** (how much is free on each date) |
+| Backorder | Part of a line no current supply can cover |
+| Promised date | Date the whole line can ship, computed from the latest supply bucket it uses |
+| Soft allocation | Allocation of a CONFIRMED order: re-planned every run, can be taken by higher priority |
+| Hard allocation | Allocation of a FULFILLING order: frozen, never re-planned |
+| Replan | Re-running the engine for one SKU and replacing that SKU's soft allocations |
+| Split shipment | Ship what's ready now; the rest moves to a follow-up order that keeps the original's priority and queue place |
+
+---
+
+## 3. Architecture
+
+```
+React + TS + Redux Toolkit (RTK Query)   ──HTTP /api/v1──►   NestJS API   ──Prisma──►   MySQL 8
+   pages: Orders, Order detail,                              modules (see §9)            tables (see §4)
+   Supply, Exceptions, AI review                             PlanningService ─► engine (pure function, no DB)
+```
+
+**Core idea:** the allocation engine is a **pure function**. Same inputs → same outputs, no DB, no clock, no randomness.
+Everything that changes supply or demand calls `PlanningService.replan(skuIds)` inside the same DB transaction.
+
+---
+
+## 4. Data model (MySQL, via Prisma migrations)
+
+**Rule for every column:** it exists because of (a) the brief, (b) a screen or query that needs it, or (c) a
+correctness guarantee. If we can't say which, we delete it. Values we can calculate from other columns are **not**
+stored, unless a list must sort or filter by them in SQL. In that case the table below says so.
+
+Conventions: `id` is an auto-increment primary key on every table. Quantities are whole units (integers).
+Timestamps are UTC.
+
+| Group | Tables | Serves |
+|---|---|---|
+| Master data | `skus`, `locations` | core objects |
+| Supply | `inventory_balances`, `inventory_movements`, `receipts` | on-hand, adjustments with reason, inbound receipts, timeline |
+| Demand | `orders`, `order_lines`, `allocations` | orders, lines, computed per-line plan |
+| History & monitoring | `exceptions`, `audit_log`, `ai_interactions` | exceptions queue, audit trail, AI logs |
+| Access | `users` | who acted (audit) and what they may do (D10) |
+
+### 4.1 `skus`: products we stock
+| Column | Why it exists |
+|---|---|
+| `sku_code` UNIQUE | Brief. People search by code; UNIQUE blocks duplicates |
+| `name` | Brief. Display |
+| `uom` | Brief (optional). **Unit of measure**: `EA` = "each" (single pieces); others would be BOX, KG. Display only: "20 EA" |
+| `lead_time_days` NULL | Brief (optional). Only used for the "estimated by lead time" hint on backorders (D5) |
+
+### 4.2 `locations`: warehouses
+| Column | Why it exists |
+|---|---|
+| `code` UNIQUE | Brief (HYD, BLR) |
+| `name` | Brief. Display |
+
+Timezone is optional in the brief and we don't use it in calculations (D11), so it's left out and listed as a next step.
+
+### 4.3 `inventory_balances`: one row per SKU per warehouse
+| Column | Why it exists |
+|---|---|
+| `sku_id` + `location_id` = **primary key** | A *composite* key: the pair identifies the row, so a SKU can't have two balances in one warehouse |
+| `on_hand` (never below 0) | Units physically on the shelf right now |
+| `version` | Optimistic locking: an adjustment based on an old value gets 409 (§8) |
+
+### 4.4 `inventory_movements`: the stock "bank statement"
+Append-only: rows are never updated or deleted. Every change to `on_hand` writes exactly one row.
+
+| Column | Why it exists |
+|---|---|
+| `sku_id`, `location_id` | Which shelf changed |
+| `type` | Why it changed: `ADJUSTMENT` (manual correction), `RECEIPT` (a receipt arrived), `SHIPMENT` (an order left the building). These are *stock events*, not order statuses |
+| `delta` | The change, plus or minus: +20 receipt, −8 shipment, −2 damaged |
+| `reason` | Brief: adjustments need a reason ("cycle count: 2 damaged"). For receipts/shipments the system writes it ("Received R-104") |
+| `receipt_id` NULL, `order_id` NULL | The record that caused it, so the timeline can say "+20 from R-104" |
+| `user_id`, `created_at` | Who, and when (timeline order) |
+
+> **Invariant** = a rule that must always be true. Here: `on_hand` = sum of `delta` for that SKU + warehouse.
+> Same as a bank: balance = sum of all transactions. A test checks it.
+> Why both tables? `inventory_balances` is quick to read and lock; `inventory_movements` is the history behind it.
+
+### 4.5 `receipts`: inbound shipments (supply arriving later)
+| Column | Why it exists |
+|---|---|
+| `receipt_code` UNIQUE | Brief (R-104) |
+| `sku_id`, `location_id`, `qty` | Brief: what, where, how many |
+| `expected_arrival_date` | Brief. Drives promise dates |
+| `original_arrival_date` | Set once at creation. If expected > original, the receipt is **delayed** (SUPPLY_RISK). Without it we can't tell "delayed" from "always planned for that day" |
+| `status` | Brief: PLANNED → IN_TRANSIT → RECEIVED, or CANCELED |
+| `version` | A stale edit gets 409 |
+
+### 4.6 `orders`: what a customer asked for (demand)
+| Column | Why it exists |
+|---|---|
+| `order_number` UNIQUE | Brief. UNIQUE also blocks duplicate creates from double submits |
+| `customer_name` | Brief |
+| `priority` | Brief: LOW / MED / HIGH. Tie-breaker #1 |
+| `status` | Brief: state machine (§5) |
+| `requested_ship_date` NULL | Brief. LATE_PROMISE compares against it |
+| `parent_order_id` NULL | Set when "split shipment" moves the not-ready part into a follow-up order (D6) |
+| `version` | A stale edit gets 409 |
+| `created_at` | Tie-breaker #2 (D4). A split-off order copies its parent's value, so it keeps its place in the queue |
+
+### 4.7 `order_lines`: one product inside an order ("10 × SKU-A")
+| Column | Why it exists |
+|---|---|
+| **What the customer wants** | |
+| `order_id`, `line_no` | Which order, which row. `line_no` is the last tie-breaker |
+| `sku_id`, `qty` | Brief |
+| `preferred_location_id` NULL | Brief. Strict (D2): if set, ship only from here. "Reassign location" changes it |
+| **The plan: written by every replan (a cache of the engine's result)** | |
+| `planned_location_id` | Brief: shown per line |
+| `backordered_qty` | Brief: shown per line. Allocated = `qty − backordered_qty`, so allocated is **not** stored |
+| `promised_date` NULL | Brief. Stored, not computed on read, so the orders list can **sort/filter** by it in SQL and a replan can compare old vs new to spot a slip |
+| `promise_reason` | Brief: "Waiting for inbound R-104 arriving 15 Dec" |
+| **Planner override** | |
+| `promised_date_override` NULL, `override_reason` | Brief: override with a reason. Separate from `promised_date`, so a replan never erases the planner's decision |
+
+### 4.8 `allocations`: which supply covers which line
+A line can have several rows. A102 (6 units) = 2 from HYD on-hand + 4 from R-104.
+
+| Column | Why it exists |
+|---|---|
+| `order_line_id` | Which line |
+| `sku_id` | Lets replan delete "all soft allocations of this SKU" in one query |
+| `location_id` | Which warehouse |
+| `receipt_id` NULL | NULL = from on-hand; set = from that receipt |
+| `qty` | How many |
+
+Hard vs soft is **not** stored. It follows from the order's status (FULFILLING = hard).
+
+### 4.9 `exceptions`: a "ticket" for a line in trouble
+| Column | Why it exists |
+|---|---|
+| `order_line_id` | Which line (the order is reached through the line) |
+| `type` | §7 |
+| `status` | `OPEN` (problem exists, nobody looked) → `ACKNOWLEDGED` (a planner is handling it) → `RESOLVED` (problem gone) |
+| `details` JSON | Numbers and reason at that moment ("short 4 units") |
+| `note` | The planner's note when acknowledging |
+| `opened_at`, `resolved_at` | Lifecycle. Replan resolves it automatically when the condition is no longer true |
+
+No duplicate OPEN exceptions: replan holds the SKU lock and checks for an open one of that type before inserting.
+
+### 4.10 `audit_log`: who changed what, when, and why
+| Column | Why it exists |
+|---|---|
+| `user_id`, `action`, `entity_type`, `entity_id` | Who did what to which record |
+| `before`, `after` JSON | What exactly changed |
+| `reason` | Brief: planner actions need reasons |
+| `ai_interaction_id` NULL | Links a change to the AI suggestion it came from |
+| `created_at` | When |
+
+### 4.11 `ai_interactions`: every AI call
+| Column | Why it exists |
+|---|---|
+| `feature` | NOTE_TO_ACTIONS or EXCEPTION_SUMMARY |
+| `user_id` | Who asked |
+| `input`, `output` JSON | What we sent, what came back |
+| `prompt_version` | When the prompt changes, we know which version produced each output |
+| `provider` | FALLBACK (rules) or CLAUDE |
+| `status` | PROPOSED → APPLIED / PARTIALLY_APPLIED / REJECTED |
+| `error`, `created_at` | Failure details, and when |
+
+
+### 4.12 `users`: the people using the tool (auth stub, D10)
+| Column | Why it exists |
+|---|---|
+| `name` | Shown in the "Acting as" dropdown and in the audit trail |
+| `role` | PLANNER or SUPERVISOR. Only a SUPERVISOR may cancel a FULFILLING order (D12) |
+
+No passwords: this is a stub. Real login (JWT, RBAC, 2FA) would replace only the guard.
+
+---
+
+## 5. State machines
+
+### Order
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT
+  DRAFT --> CONFIRMED: confirm (starts allocation)
+  CONFIRMED --> FULFILLING: start fulfillment (only if fully covered by on-hand)
+  FULFILLING --> SHIPPED: ship (on-hand decremented)
+  DRAFT --> CANCELED
+  CONFIRMED --> CANCELED: releases soft allocations
+  FULFILLING --> CANCELED: releases hard allocations (reason required)
+```
+| Status | Editable? | Allocations |
+|---|---|---|
+| DRAFT | Yes, freely | None (not planned) |
+| CONFIRMED | Yes, via versioned edit → replan | Soft |
+| FULFILLING | No | Hard (frozen) |
+| SHIPPED / CANCELED | No (terminal) | None |
+
+Illegal transitions return **409 Conflict** with a clear message.
+
+### Receipt
+```mermaid
+stateDiagram-v2
+  [*] --> PLANNED
+  PLANNED --> IN_TRANSIT
+  PLANNED --> RECEIVED
+  IN_TRANSIT --> RECEIVED: on-hand += qty (exactly once)
+  PLANNED --> CANCELED
+  IN_TRANSIT --> CANCELED
+```
+ETA and qty are editable only while PLANNED / IN_TRANSIT.
+
+---
+
+## 6. Allocation engine (the heart)
+
+### 6.1 Signature
+```ts
+planSku(input: {
+  today: string;                    // injected, never read from the clock → deterministic
+  balances: { locationId; onHand }[];
+  openReceipts: { id; code; locationId; qty; eta }[];        // PLANNED + IN_TRANSIT
+  hardAllocations: { locationId; qty; source; receiptId? }[]; // from FULFILLING orders
+  lines: { lineId; orderNumber; priority; createdAt; lineNo; qty; preferredLocationId? }[]; // CONFIRMED only
+}): { lines: LinePlan[]; atp: AtpRow[] }
+```
+
+### 6.2 Steps
+1. **Build supply buckets** per location: on-hand (available `today`), then each open receipt (available
+   `max(eta, today)`), sorted by date → receipt code.
+2. **Subtract hard allocations** from their buckets first. They are frozen.
+3. **Sort demand lines** by the tie-breaker: priority (HIGH > MED > LOW) → `created_at` ↑ → `order_number` ↑ → `line_no` ↑.
+   This is a *total* order: no two lines can tie, so the result never depends on DB row order.
+4. **For each line, choose one location** (rules in D2/D3) and take units from that location's buckets in date order.
+5. **Output per line:** allocations, `allocated_qty`, `backordered_qty`, `planned_location`, `promised_date`, `reason`.
+   - Fully covered → `promised_date` = latest `available_date` among its allocations.
+   - Reason examples: "In stock at HYD" · "Waiting for inbound R-104 arriving 15 Dec" · "4 units short; no inbound supply".
+6. **ATP** per location and date = what is left in the buckets.
+
+### 6.3 Worked example (becomes a unit test)
+SKU A @ HYD: on-hand 10, R-104 +20 on 15 Dec. Today 8 Dec.
+
+| Line | Priority | Qty | Allocation | Backorder | Promise | Reason |
+|---|---|---|---|---|---|---|
+| A101-1 | HIGH | 8 | 8 on-hand | 0 | 8 Dec | In stock at HYD |
+| A102-1 | MED | 6 | 2 on-hand + 4 R-104 | 0 | 15 Dec | Waiting for inbound R-104 arriving 15 Dec |
+| A103-1 | LOW | 20 | 16 R-104 | 4 | — | 4 units short after R-104 |
+
+ATP after: HYD 0 today, 0 on 15 Dec.
+
+---
+
+## 7. Exceptions
+
+Recomputed after every replan for the affected lines.
+
+| Type | Condition |
+|---|---|
+| `LATE_PROMISE` | promised date > requested ship date |
+| `BACKORDER` | backordered qty > 0 |
+| `SUPPLY_RISK` | line relies on a receipt that is delayed (ETA later than original) or overdue (ETA passed, not received) |
+| `HIGH_PRIORITY_SHORT` | HIGH priority and not fully covered by on-hand today |
+| `PROMISE_SLIPPED` | this replan made the promise later (or added a backorder). Reason names the cause: receipt canceled or delayed, or "stock went to higher-priority order X" (from a before/after diff of allocations) |
+
+**Lifecycle:** condition true → OPEN (only if no open one of that type exists for the line). Planner may ACKNOWLEDGE (with note).
+Condition false after a replan → RESOLVED (AUTO). Every transition is audited.
+
+**Risk score** (for "sort by risk"): `priorityWeight × (1 + daysLate + (backordered > 0 ? 5 : 0))`
+with weights HIGH 3, MED 2, LOW 1. Simple and explainable; tune later.
+
+---
+
+## 8. Concurrency & correctness
+
+| Threat | Defence |
+|---|---|
+| Two requests replan the same SKU at once | Transaction + `SELECT … FROM skus WHERE id IN (…) ORDER BY id FOR UPDATE`. Row lock = per-SKU mutex. Sorted order prevents deadlocks when an order has several SKUs |
+| Rapid edits double-applying | Replan **replaces** soft allocations (delete + insert); it never adds to the old result. Running it twice = running it once |
+| Out-of-order / stale saves | `version` column on orders, receipts, balances. Client sends the version it saw; `UPDATE … WHERE id = ? AND version = ?`. 0 rows → **409**, the UI says "changed by someone else, reload" |
+| Double "Receive" click | `UPDATE receipts SET status='RECEIVED' … WHERE id=? AND status IN ('PLANNED','IN_TRANSIT')`. 0 rows + already RECEIVED → return the same result (idempotent, no second increment). 0 rows + CANCELED → 409 |
+| Receipt canceled after it was used in a plan | Cancel → replan SKU → lines lose that supply → PROMISE_SLIPPED / BACKORDER exceptions |
+| Two orders want the last units | The tie-breaker decides; always the same answer |
+| Duplicate order creation | `order_number` UNIQUE → 409; bulk create runs in one transaction and replans each affected SKU **once** at the end |
+| Adjustment would drop on-hand below hard allocations | Rejected with 409 (you can't remove stock that's being packed) |
+| "Is the stored plan correct?" | `POST /api/v1/admin/replan` rebuilds every SKU from scratch; a test asserts the result equals the stored plan |
+
+---
+
+## 9. Backend (NestJS) modules
+
+| Module | Responsibility |
+|---|---|
+| `common` | PrismaService, ActorGuard (auth stub), exception filter, request-id |
+| `catalog` | SKUs, locations |
+| `inventory` | balances, adjustments, ATP view, SKU timeline |
+| `receipts` | CRUD + transitions (receive, cancel, update ETA) |
+| `orders` | CRUD, lines, transitions, search/filter/sort |
+| `planning` | `engine.ts` (pure) + `PlanningService.replan()` (load → engine → persist → exceptions) |
+| `exceptions` | queue, acknowledge, planner actions |
+| `audit` | `AuditService.record()` used by every module, read API |
+| `ai` | provider interface (`FallbackProvider`, `ClaudeProvider`), the two features, interaction log |
+
+### 9.1 API (`/api/v1`)
+```
+GET  /skus · POST /skus                     GET /locations · POST /locations
+GET  /inventory            (balances + ATP)  POST /inventory/adjustments {skuId, locationId, delta, reason, version}
+GET  /skus/:id/timeline    (supply + demand events)
+GET  /receipts · POST /receipts · PATCH /receipts/:id {eta?, qty?, reason, version}
+POST /receipts/:id/receive · POST /receipts/:id/cancel {reason}
+GET  /orders?q=&status=&priority=&exception=&from=&to=&sort=promised|risk|oldest&page=
+POST /orders · POST /orders/bulk · GET /orders/:id · PATCH /orders/:id {…, version}
+POST /orders/:id/confirm | /start-fulfillment | /ship | /cancel
+POST /order-lines/:id/reassign-location {locationId, reason}
+POST /order-lines/:id/override-promise   {date, reason}
+POST /orders/:id/split-shipment          {shipNow: [{lineId, qty}], reason} → creates follow-up order
+POST /receipts/:id/expedite              {eta, reason}
+GET  /exceptions?type=&status=&priority=  · POST /exceptions/:id/acknowledge {note}
+GET  /audit?entityType=&entityId=
+POST /ai/notes/parse {text} → proposal      POST /ai/interactions/:id/apply {selectedActionIds}
+POST /ai/exceptions/:id/summary             POST /ai/interactions/:id/reject
+POST /admin/replan
+```
+Errors: 400 validation · 404 not found · 409 version / state conflict. Same JSON shape everywhere.
+
+---
+
+## 10. AI features (propose → preview → confirm → audit)
+
+### A. Planner note → structured actions
+"R-104 slipped to the 20th, move A103 to Pune" → list of proposed actions, each with
+`type` (one of the four planner actions), target, params, `confidence`, and `evidence` (the words it came from).
+- The server **validates** each proposal: do the receipt and order exist, is the date valid, is the state legal?
+- **Preview:** run the pure engine on a copy (dry run) to show before/after promises. This is possible only
+  because the engine has no side effects.
+- The user ticks actions → **Apply** calls the *same* planner-action services as the buttons → audit rows link to the
+  `ai_interaction_id`.
+
+### B. Exception summary
+For one exception: **What happened · Current plan · Next best actions**. Built from real facts (order, allocations,
+SKU timeline). Each suggested action is a button that opens the normal confirm dialog. It is never auto-applied.
+
+### Safety
+LLM output is **never trusted**: schema-validated, IDs checked against the DB, numbers recomputed by our code.
+User text is passed as data, not instructions. Every call is logged in `ai_interactions` (input, prompt version,
+output, latency, decision). **No API key → `FallbackProvider`** (rules/templates), so reviewers can run everything.
+
+---
+
+## 11. Frontend
+
+| Page | Content |
+|---|---|
+| Orders | Search, filters (status, priority, exception type, date range), sort (promised, risk, oldest), pagination, bulk create |
+| Order detail | Header + transitions · lines (requested / allocated / backordered / location / promise + reason) · SKU timeline · planner actions · audit trail |
+| Supply | Balances + time-phased ATP · receipts with receive / cancel / expedite · adjustments with reason |
+| Exceptions | Queue with filters, acknowledge, actions, AI summary panel |
+| AI review | Note box → proposals with confidence and evidence → before/after preview → apply selected |
+
+State: **RTK Query** for server data (cache tags invalidate after mutations), a small **UI slice** (filters, actor),
+`useState` for form fields. Every page has loading, empty and error states. A 409 shows a "reload" prompt.
+
+---
+
+## 12. Testing
+
+- **Engine unit tests** (no DB): the worked example · tie-breaker · last units · hard allocations untouched ·
+  canceled receipt · delayed receipt · determinism (shuffle input → same output) · preferred location.
+- **API tests** (real MySQL test DB, supertest): receive is idempotent · stale version → 409 · order edit triggers
+  replan · cancel releases ATP · exception opens → acknowledged → auto-resolves · reproducibility (`/admin/replan` = stored plan).
+
+---
+
+## 13. Decisions
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | **Preemption.** Higher priority can take soft allocations; FULFILLING allocations are frozen. A displaced line gets a `PROMISE_SLIPPED` exception naming the cause. Locking orders and customer tiers are next steps. | ✅ Decided |
+| D2 | **Preferred location is strict:** if set, the line ships only from there; the planner's "reassign" changes it. Rejected alternative: *soft* (try it first, fall back to others) — more engine branches and "reassign" would mean little. | ✅ Decided |
+| D3 | **One location per line**, no automatic splitting (splitting is the planner's "split shipment"). With no preferred location: pick the location that covers the full qty earliest → else the one covering the most → else lowest location code. Always the same answer for the same data. | ✅ Decided |
+| D4 | **Tie-breaker uses `created_at`**, as the brief says. Known alternative (in README): confirmation time, so a draft that sat for a week doesn't jump ahead of orders confirmed before it. | ✅ Decided |
+| D5 | **Backordered line has no promised date.** Reason says "N units short". If the SKU has `lead_time_days`, the UI adds a hint "est. by lead time: 22 Dec" (a hint, not a promise). Rejected: promising `today + lead time`, because that would be promising stock nobody has ordered. | ✅ Decided |
+| D6 | **Ship complete + split shipment.** An order starts fulfilling only when every line is in stock. To avoid one missing line blocking everything, the planner can split: ready quantities ship now, the rest moves to a follow-up order (`A103-2`, `parent_order_id`) with the same priority and `created_at`, so it keeps its queue place. Rejected: (a) ship complete only, where one missing line blocks the order; (c) line-level statuses, which add more states and tests. | ✅ Decided |
+| D7 | **Exceptions are stored** with a lifecycle (OPEN → ACKNOWLEDGED → RESOLVED, auto-resolved by replan), not computed on the fly. The brief asks for an exception lifecycle, and a planner's acknowledgement and note must be remembered. | ✅ Decided |
+| D8 | **Receive full quantity only.** Partial receipts are a next step. | ✅ Decided |
+| D9 | **Adjustments** are deltas with a required reason **and** the balance version, so a double click makes the second request fail with 409. | ✅ Decided |
+| D10 | **Auth stub with two roles.** No real login. A `users` table (`id`, `name`, `role`: PLANNER \| SUPERVISOR) is seeded with 3–4 people. The UI has a "Acting as" dropdown; every request sends header `X-User-Id`. An `ActorGuard` rejects unknown users and attaches the user to the request; a `RolesGuard` + `@Roles('SUPERVISOR')` decorator protects sensitive endpoints. Audit rows store the user. A real system swaps only the guard for JWT login. | ✅ Decided |
+| D11 | **Dates in UTC days.** Location timezones are not stored or used (next step). | ✅ Decided |
+| D12 | **Cancel needs a reason; cancel from FULFILLING needs a supervisor.** Every cancel requires a reason code (CUSTOMER_REQUEST, STOCK_DAMAGED, ADDRESS_ISSUE, DUPLICATE_ORDER, OTHER) plus a note. Cancelling a FULFILLING order (goods already being packed) is allowed only for SUPERVISOR (D10). The hard allocations are released and the SKU replanned, so other orders can get that stock. | ✅ Decided |
+| D13 | **Database for dev and demo.** Plan: local MySQL for development, Aiven for the deployed demo; optional `docker-compose.yml` for reviewers. Owner is setting up local MySQL and `.env`. | 🔵 Under review |
+
+---
+
+## 14. Out of scope (README "next steps")
+Order locking / customer tiers · partial receipts · timezone-aware promise dates · transfer orders between
+warehouses · real auth (JWT + roles) · AI shortage insights (feature 4) · AI customer messages (feature 2) ·
+event-sourcing the whole plan.
