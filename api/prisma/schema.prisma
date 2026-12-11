@@ -1,0 +1,315 @@
+// Data model for the Order Promising & Inventory Control Tower.
+// Every column is justified in docs/DESIGN.md §4. TypeScript uses camelCase;
+// @map/@@map give the MySQL tables and columns snake_case names.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums (MySQL stores these as ENUM columns; ORDER BY follows declaration order) ───
+
+enum Role {
+  PLANNER
+  SUPERVISOR
+}
+
+enum MovementType {
+  ADJUSTMENT
+  RECEIPT
+  SHIPMENT
+}
+
+enum ReceiptStatus {
+  PLANNED
+  IN_TRANSIT
+  RECEIVED
+  CANCELED
+}
+
+enum Priority {
+  LOW
+  MED
+  HIGH
+}
+
+enum OrderStatus {
+  DRAFT
+  CONFIRMED
+  FULFILLING
+  SHIPPED
+  CANCELED
+}
+
+enum ExceptionType {
+  LATE_PROMISE
+  BACKORDER
+  SUPPLY_RISK
+  HIGH_PRIORITY_SHORT
+  PROMISE_SLIPPED
+}
+
+enum ExceptionStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum AiFeature {
+  NOTE_TO_ACTIONS
+  EXCEPTION_SUMMARY
+}
+
+enum AiProvider {
+  FALLBACK
+  CLAUDE
+}
+
+enum AiStatus {
+  PROPOSED
+  APPLIED
+  PARTIALLY_APPLIED
+  REJECTED
+}
+
+// ─── Access (D10) ───
+
+model User {
+  id   Int    @id @default(autoincrement())
+  name String @db.VarChar(100)
+  role Role
+
+  movements      InventoryMovement[]
+  auditEntries   AuditLog[]
+  aiInteractions AiInteraction[]
+
+  @@map("users")
+}
+
+// ─── Master data ───
+
+model Sku {
+  id           Int    @id @default(autoincrement())
+  skuCode      String @unique @map("sku_code") @db.VarChar(40)
+  name         String @db.VarChar(200)
+  uom          String @default("EA") @db.VarChar(10)
+  leadTimeDays Int?   @map("lead_time_days") @db.UnsignedInt
+
+  balances    InventoryBalance[]
+  movements   InventoryMovement[]
+  receipts    Receipt[]
+  orderLines  OrderLine[]
+  allocations Allocation[]
+
+  @@map("skus")
+}
+
+model Location {
+  id   Int    @id @default(autoincrement())
+  code String @unique @db.VarChar(20)
+  name String @db.VarChar(100)
+
+  balances       InventoryBalance[]
+  movements      InventoryMovement[]
+  receipts       Receipt[]
+  preferredLines OrderLine[]         @relation("PreferredLocation")
+  plannedLines   OrderLine[]         @relation("PlannedLocation")
+  allocations    Allocation[]
+
+  @@map("locations")
+}
+
+// ─── Supply ───
+
+/// One row per SKU per warehouse. UnsignedInt makes MySQL itself reject a negative on_hand.
+model InventoryBalance {
+  skuId      Int @map("sku_id")
+  locationId Int @map("location_id")
+  onHand     Int @default(0) @map("on_hand") @db.UnsignedInt
+  version    Int @default(0)
+
+  sku      Sku      @relation(fields: [skuId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+
+  @@id([skuId, locationId])
+  @@index([locationId])
+  @@map("inventory_balances")
+}
+
+/// Append-only ledger. Invariant: on_hand = SUM(delta) per sku + location.
+model InventoryMovement {
+  id         Int          @id @default(autoincrement())
+  skuId      Int          @map("sku_id")
+  locationId Int          @map("location_id")
+  type       MovementType
+  delta      Int
+  reason     String       @db.VarChar(500)
+  receiptId  Int?         @map("receipt_id")
+  orderId    Int?         @map("order_id")
+  userId     Int          @map("user_id")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+
+  sku      Sku      @relation(fields: [skuId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+  receipt  Receipt? @relation(fields: [receiptId], references: [id])
+  order    Order?   @relation(fields: [orderId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([skuId, createdAt]) // SKU timeline, newest/oldest first
+  @@map("inventory_movements")
+}
+
+model Receipt {
+  id                  Int           @id @default(autoincrement())
+  receiptCode         String        @unique @map("receipt_code") @db.VarChar(40)
+  skuId               Int           @map("sku_id")
+  locationId          Int           @map("location_id")
+  qty                 Int           @db.UnsignedInt
+  expectedArrivalDate DateTime      @map("expected_arrival_date") @db.Date
+  originalArrivalDate DateTime      @map("original_arrival_date") @db.Date
+  status              ReceiptStatus @default(PLANNED)
+  version             Int           @default(0)
+
+  sku         Sku                 @relation(fields: [skuId], references: [id])
+  location    Location            @relation(fields: [locationId], references: [id])
+  movements   InventoryMovement[]
+  allocations Allocation[]
+
+  @@index([skuId, status]) // replan loads "open receipts of this SKU"
+  @@map("receipts")
+}
+
+// ─── Demand ───
+
+model Order {
+  id                Int         @id @default(autoincrement())
+  orderNumber       String      @unique @map("order_number") @db.VarChar(40)
+  customerName      String      @map("customer_name") @db.VarChar(200)
+  priority          Priority    @default(MED)
+  status            OrderStatus @default(DRAFT)
+  requestedShipDate DateTime?   @map("requested_ship_date") @db.Date
+  parentOrderId     Int?        @map("parent_order_id")
+  version           Int         @default(0)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.DateTime(3)
+
+  parent    Order?              @relation("OrderSplits", fields: [parentOrderId], references: [id])
+  children  Order[]             @relation("OrderSplits")
+  lines     OrderLine[]
+  movements InventoryMovement[]
+
+  @@index([status])
+  @@index([createdAt]) // "oldest first" sort
+  @@map("orders")
+}
+
+model OrderLine {
+  id                  Int  @id @default(autoincrement())
+  orderId             Int  @map("order_id")
+  lineNo              Int  @map("line_no")
+  skuId               Int  @map("sku_id")
+  qty                 Int  @db.UnsignedInt
+  preferredLocationId Int? @map("preferred_location_id")
+
+  // Plan output: rewritten by every replan (cache of the engine's result).
+  plannedLocationId Int?      @map("planned_location_id")
+  backorderedQty    Int       @default(0) @map("backordered_qty") @db.UnsignedInt
+  promisedDate      DateTime? @map("promised_date") @db.Date
+  promiseReason     String?   @map("promise_reason") @db.VarChar(300)
+
+  // Planner override: never touched by replan.
+  promisedDateOverride DateTime? @map("promised_date_override") @db.Date
+  overrideReason       String?   @map("override_reason") @db.VarChar(500)
+
+  order             Order           @relation(fields: [orderId], references: [id])
+  sku               Sku             @relation(fields: [skuId], references: [id])
+  preferredLocation Location?       @relation("PreferredLocation", fields: [preferredLocationId], references: [id])
+  plannedLocation   Location?       @relation("PlannedLocation", fields: [plannedLocationId], references: [id])
+  allocations       Allocation[]
+  exceptions        PlanException[]
+
+  @@unique([orderId, lineNo])
+  @@index([skuId])
+  @@index([promisedDate]) // "sort by promised date"
+  @@map("order_lines")
+}
+
+/// receipt_id NULL = from on-hand. Hard vs soft is not stored: it follows from the order status.
+model Allocation {
+  id          Int  @id @default(autoincrement())
+  orderLineId Int  @map("order_line_id")
+  skuId       Int  @map("sku_id")
+  locationId  Int  @map("location_id")
+  receiptId   Int? @map("receipt_id")
+  qty         Int  @db.UnsignedInt
+
+  orderLine OrderLine @relation(fields: [orderLineId], references: [id])
+  sku       Sku       @relation(fields: [skuId], references: [id])
+  location  Location  @relation(fields: [locationId], references: [id])
+  receipt   Receipt?  @relation(fields: [receiptId], references: [id])
+
+  @@index([skuId])
+  @@index([orderLineId])
+  @@index([receiptId])
+  @@map("allocations")
+}
+
+// ─── History & monitoring ───
+
+/// Named PlanException (not Exception) so it never gets confused with JS/Nest error classes.
+model PlanException {
+  id          Int             @id @default(autoincrement())
+  orderLineId Int             @map("order_line_id")
+  type        ExceptionType
+  status      ExceptionStatus @default(OPEN)
+  details     Json
+  note        String?         @db.VarChar(500)
+  openedAt    DateTime        @default(now()) @map("opened_at") @db.DateTime(3)
+  resolvedAt  DateTime?       @map("resolved_at") @db.DateTime(3)
+
+  orderLine OrderLine @relation(fields: [orderLineId], references: [id])
+
+  @@index([status, type]) // exceptions queue filters
+  @@index([orderLineId])
+  @@map("exceptions")
+}
+
+model AuditLog {
+  id              Int      @id @default(autoincrement())
+  userId          Int      @map("user_id")
+  action          String   @db.VarChar(60)
+  entityType      String   @map("entity_type") @db.VarChar(40)
+  entityId        Int      @map("entity_id")
+  before          Json?
+  after           Json?
+  reason          String?  @db.VarChar(500)
+  aiInteractionId Int?     @map("ai_interaction_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user          User           @relation(fields: [userId], references: [id])
+  aiInteraction AiInteraction? @relation(fields: [aiInteractionId], references: [id])
+
+  @@index([entityType, entityId]) // "history of this order"
+  @@map("audit_log")
+}
+
+model AiInteraction {
+  id            Int        @id @default(autoincrement())
+  feature       AiFeature
+  userId        Int        @map("user_id")
+  input         Json
+  promptVersion String     @map("prompt_version") @db.VarChar(40)
+  provider      AiProvider
+  output        Json?
+  status        AiStatus   @default(PROPOSED)
+  error         String?    @db.Text
+  createdAt     DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+
+  user         User       @relation(fields: [userId], references: [id])
+  auditEntries AuditLog[]
+
+  @@map("ai_interactions")
+}

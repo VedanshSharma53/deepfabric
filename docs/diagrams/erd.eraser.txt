@@ -1,0 +1,146 @@
+// Paste into eraser.io → New diagram → Diagram as code → Entity relationship
+
+// Access & master data
+users {
+  id int pk
+  name varchar
+  role enum
+}
+skus {
+  id int pk
+  sku_code varchar unique
+  name varchar
+  uom varchar
+  lead_time_days int_unsigned
+}
+locations {
+  id int pk
+  code varchar unique
+  name varchar
+}
+
+// Supply
+inventory_balances {
+  sku_id int pk
+  location_id int pk
+  on_hand int_unsigned
+  version int
+}
+inventory_movements {
+  id int pk
+  sku_id int
+  location_id int
+  type enum
+  delta int
+  reason varchar
+  receipt_id int
+  order_id int
+  user_id int
+  created_at datetime
+}
+receipts {
+  id int pk
+  receipt_code varchar unique
+  sku_id int
+  location_id int
+  qty int_unsigned
+  expected_arrival_date date
+  original_arrival_date date
+  status enum
+  version int
+}
+
+// Demand
+orders {
+  id int pk
+  order_number varchar unique
+  customer_name varchar
+  priority enum
+  status enum
+  requested_ship_date date
+  parent_order_id int
+  version int
+  created_at datetime
+}
+order_lines {
+  id int pk
+  order_id int
+  line_no int
+  sku_id int
+  qty int_unsigned
+  preferred_location_id int
+  planned_location_id int
+  backordered_qty int_unsigned
+  promised_date date
+  promise_reason varchar
+  promised_date_override date
+  override_reason varchar
+}
+allocations {
+  id int pk
+  order_line_id int
+  sku_id int
+  location_id int
+  receipt_id int
+  qty int_unsigned
+}
+
+// History & monitoring
+exceptions {
+  id int pk
+  order_line_id int
+  type enum
+  status enum
+  details json
+  note varchar
+  opened_at datetime
+  resolved_at datetime
+}
+audit_log {
+  id int pk
+  user_id int
+  action varchar
+  entity_type varchar
+  entity_id int
+  before json
+  after json
+  reason varchar
+  ai_interaction_id int
+  created_at datetime
+}
+ai_interactions {
+  id int pk
+  feature enum
+  user_id int
+  input json
+  prompt_version varchar
+  provider enum
+  output json
+  status enum
+  error text
+  created_at datetime
+}
+
+// Relationships: child.fk > parent.id (many-to-one)
+inventory_balances.sku_id > skus.id
+inventory_balances.location_id > locations.id
+inventory_movements.sku_id > skus.id
+inventory_movements.location_id > locations.id
+inventory_movements.receipt_id > receipts.id
+inventory_movements.order_id > orders.id
+inventory_movements.user_id > users.id
+receipts.sku_id > skus.id
+receipts.location_id > locations.id
+orders.parent_order_id > orders.id
+order_lines.order_id > orders.id
+order_lines.sku_id > skus.id
+order_lines.preferred_location_id > locations.id
+order_lines.planned_location_id > locations.id
+allocations.order_line_id > order_lines.id
+allocations.sku_id > skus.id
+allocations.location_id > locations.id
+allocations.receipt_id > receipts.id
+exceptions.order_line_id > order_lines.id
+audit_log.user_id > users.id
+audit_log.ai_interaction_id > ai_interactions.id
+ai_interactions.user_id > users.id
