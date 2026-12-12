@@ -13,7 +13,7 @@ export function OrdersPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const filters = useAppSelector((s) => s.orderFilters);
-  // The filters ARE the query argument: change a filter → new argument → RTK Query fetches.
+  // The filters are the query argument: change a filter → new argument → RTK Query fetches.
   const { data, error, isLoading, isFetching } = useGetOrdersQuery(filters);
   const { data: summary = [] } = useGetExceptionSummaryQuery();
 

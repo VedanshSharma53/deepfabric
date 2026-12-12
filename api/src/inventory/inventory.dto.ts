@@ -9,7 +9,7 @@ export class AdjustInventoryDto {
   @Min(1)
   locationId!: number;
 
-  /** + adds units, − removes them. Zero makes no sense. */
+  /** Positive adds units, negative removes them. Zero is rejected. */
   @IsInt()
   @NotEquals(0)
   delta!: number;

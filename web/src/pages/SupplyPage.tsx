@@ -150,8 +150,7 @@ export function SupplyPage() {
   );
 }
 
-// ── forms ─────────────────────────────────────────────────────────────────
-
+// forms
 function AdjustModal({ row, onClose }: { row: InventoryRow; onClose: () => void }) {
   const [adjust, { isLoading }] = useAdjustInventoryMutation();
   const [delta, setDelta] = useState('');

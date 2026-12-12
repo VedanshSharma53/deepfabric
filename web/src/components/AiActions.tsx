@@ -4,8 +4,8 @@ import type { AiAction, AiApplyResult, PreviewChange } from '../api/types';
 import { label } from '../lib/format';
 
 /**
- * The human-in-the-loop part of both AI features: every suggestion shows WHY (the note's words),
- * HOW SURE, whether the server accepted it, and WHAT THE ENGINE SAYS WILL HAPPEN. Nothing runs
+ * The human-in-the-loop part of both AI features: every suggestion shows the note's words,
+ * the confidence, whether the server accepted it, and the engine preview. Nothing runs
  * until the planner ticks it and presses Apply. Apply calls the same services as the buttons.
  */
 export function AiActions(props: {

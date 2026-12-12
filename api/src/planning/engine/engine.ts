@@ -10,9 +10,9 @@ import {
 } from './engine.types';
 
 /**
- * One "box" from the whiteboard: a pile of units at one location, available from `date`.
- * `remaining` goes down as lines take units. This is the engine's scratch copy:
- * it does NOT change on_hand in the database.
+ * One supply bucket: units at one location, available from `date`.
+ * `remaining` goes down as lines take units. This is an in-memory working copy;
+ * it does not change on_hand in the database.
  */
 interface Bucket {
   locationId: number;
@@ -25,7 +25,7 @@ interface Bucket {
 /** Smaller number = served first. */
 const PRIORITY_RANK = { HIGH: 0, MED: 1, LOW: 2 };
 
-// ── I. Draw the boxes ────────────────────────────────────────────────────────
+// 1. Build supply buckets
 function buildBuckets(input: PlanInput): Bucket[] {
   const buckets: Bucket[] = [];
 
@@ -62,7 +62,7 @@ function buildBuckets(input: PlanInput): Bucket[] {
   return buckets;
 }
 
-// ── I½. Frozen orders take their units first ─────────────────────────────────
+// 2. Subtract hard allocations (FULFILLING orders)
 function subtractHard(buckets: Bucket[], hard: HardAllocation[]): void {
   for (const h of hard) {
     const bucket = buckets.find(
@@ -72,7 +72,7 @@ function subtractHard(buckets: Bucket[], hard: HardAllocation[]): void {
   }
 }
 
-// ── II. Compare lines (who is served first) ─────────────────────────────────
+// 3. Line ordering
 /** Negative → `a` first. Priority, then createdAt, then orderNumber, then lineNo. */
 function compareLines(a: DemandLine, b: DemandLine): number {
   if (a.priority !== b.priority)
@@ -84,7 +84,7 @@ function compareLines(a: DemandLine, b: DemandLine): number {
   return a.lineNo - b.lineNo;
 }
 
-// ── II½. Which warehouse? (D2 / D3) ──────────────────────────────────────────
+// 4. Location choice (D2 / D3)
 /** How well one location could serve a line, measured before taking anything. */
 interface Coverage {
   locationId: number;
@@ -133,7 +133,7 @@ function isBetter(a: Coverage, b: Coverage): boolean {
   return a.code < b.code;
 }
 
-// ── III. Allocate from buckets (crossing out numbers) ───────────────────────
+// 5. Allocate from buckets
 function allocateFromBuckets(
   line: DemandLine,
   locationId: number,
@@ -160,7 +160,7 @@ function allocateFromBuckets(
   return allocations;
 }
 
-// ── IV. Reason & promise ─────────────────────────────────────────────────────
+// 6. Promise date and reason
 function promiseAndReason(
   line: DemandLine,
   locationId: number | null,
@@ -184,7 +184,7 @@ function promiseAndReason(
     };
   }
 
-  // The line can ship when its LAST unit is available.
+  // The line can ship when its last unit is available.
   let last = allocations[0];
   for (const a of allocations) {
     if (a.availableDate >= last.availableDate) last = a;
@@ -200,7 +200,7 @@ function promiseAndReason(
   };
 }
 
-// ── V. What's left = ATP ─────────────────────────────────────────────────────
+// 7. Remaining supply = ATP
 function collectAtp(buckets: Bucket[]): AtpRow[] {
   return buckets
     .filter((b) => b.remaining > 0)
@@ -212,7 +212,6 @@ function collectAtp(buckets: Bucket[]): AtpRow[] {
     }));
 }
 
-// ── The whole whiteboard, in order ───────────────────────────────────────────
 /**
  * Plans one SKU. Pure: no database, no clock, no randomness, and the input is never changed.
  * Same input → same output, which is what makes replans reproducible (DESIGN.md §6, §8).

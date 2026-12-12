@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Used by the hosting platform and by you: proves the API is up AND can reach MySQL.
+  // Health check for the hosting platform: the API is up and can reach MySQL.
   @Public()
   @Get()
   async check() {

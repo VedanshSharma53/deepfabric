@@ -17,7 +17,7 @@ const WEIGHT: Record<Priority, number> = { HIGH: 3, MED: 2, LOW: 1 };
 
 /**
  * Exceptions are OPENED and RESOLVED by the replan (PlanningService.syncExceptions).
- * The only thing a person does here is ACKNOWLEDGE ("I've seen it, I'm on it") with a note.
+ * A person can only acknowledge an exception here, with a note.
  * The fix itself is a planner action (expedite, reassign, override, split), which triggers a replan
  * that auto-resolves the exception once its condition is gone.
  */

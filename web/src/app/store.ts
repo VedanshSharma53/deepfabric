@@ -5,7 +5,7 @@ import sessionReducer from '../features/session/sessionSlice';
 
 /**
  * Two kinds of state:
- *  - SERVER data (orders, stock, receipts, exceptions) → RTK Query (`api`), cached and refetched for us.
+ *  - Server data (orders, stock, receipts, exceptions) → RTK Query (`api`), which caches and refetches it.
  *  - UI state that several pages share (who is logged in, the order list filters) → normal slices.
  */
 export const store = configureStore({

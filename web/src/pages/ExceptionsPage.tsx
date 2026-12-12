@@ -68,7 +68,7 @@ export function ExceptionsPage() {
                   <td className="nowrap">{day(e.orderLine.order.requestedShipDate)}</td>
                   <td><StatusBadge status={e.status} /></td>
                   <td className="row-actions">
-                    {e.status !== 'RESOLVED' && <button className="btn ghost small" onClick={() => setExplain(e)}>✦ Explain</button>}
+                    {e.status !== 'RESOLVED' && <button className="btn ghost small" onClick={() => setExplain(e)}>Explain</button>}
                     {e.status === 'OPEN' && <button className="btn ghost small" onClick={() => setAck(e)}>Acknowledge</button>}
                   </td>
                 </tr>

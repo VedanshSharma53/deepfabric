@@ -184,8 +184,7 @@ export class ReceiptsService {
     });
   }
 
-  // ── helpers ───────────────────────────────────────────────────────────────
-
+  // helpers
   private async get(id: number): Promise<Receipt> {
     const r = await this.prisma.receipt.findUnique({ where: { id } });
     if (!r) throw new NotFoundException(`Receipt ${id} not found`);

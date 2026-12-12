@@ -4,7 +4,7 @@ import { daysBetween } from './dates';
 const WEIGHT: Record<Priority, number> = { HIGH: 3, MED: 2, LOW: 1 };
 
 /**
- * "Sort by risk" score (DESIGN.md §7). 0 = healthy. Simple on purpose, so it's explainable:
+ * "Sort by risk" score (DESIGN.md §7). 0 = healthy.
  *   priority weight × (days late + 5 if anything is backordered) + number of open exceptions
  */
 export function orderRisk(

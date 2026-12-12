@@ -197,7 +197,7 @@ function ExceptionList({ order }: { order: OrderDetail }) {
               className="btn ghost small"
               onClick={() => setExplain({ id: e.id, title: `${label(e.type)} · ${order.orderNumber} line ${e.lineNo}` })}
             >
-              ✦ Explain and suggest a fix
+              Explain and suggest a fix
             </button>
           )}
         </li>

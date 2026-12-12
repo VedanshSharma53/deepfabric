@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
 /**
- * The ONLY things the AI may propose. Each maps 1:1 to an existing planner action
+ * The only actions the AI may propose. Each maps 1:1 to an existing planner action
  * (the same service method a button calls). Cancelling, shipping, deleting: not on the list,
- * so no note can ever make the AI do them.
+ * so a note cannot produce them.
  */
 export const ACTION_TYPES = [
   'DELAY_RECEIPT',
@@ -38,7 +38,7 @@ export const NoteResultSchema = z.object({
 });
 export type NoteResult = z.infer<typeof NoteResultSchema>;
 
-/** Exception summary: the AI only writes prose and PICKS from candidates our code computed. */
+/** Exception summary: the AI writes the text and picks from candidates our code computed. */
 export const SummaryResultSchema = z.object({
   whatHappened: z.string(),
   currentPlan: z.string(),

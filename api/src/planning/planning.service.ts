@@ -28,7 +28,7 @@ interface WantedException {
  * Glue between the database and the pure engine (DESIGN.md §6, §8).
  *
  * Every change to supply or demand goes through `run(skuIds, userId, work)`:
- *   1. open ONE transaction
+ *   1. open one transaction
  *   2. lock the affected SKU rows (SELECT … FOR UPDATE, sorted by id → no deadlocks)
  *   3. do the change (`work`)
  *   4. replan each SKU: load → planSku() → replace soft allocations → write line plans
@@ -87,7 +87,7 @@ export class PlanningService {
   }
 
   /**
-   * Runs the engine WITHOUT saving and compares with what is stored.
+   * Runs the engine without saving and compares with what is stored.
    * Empty `mismatches` = the database holds exactly what the engine would produce.
    */
   async checkStoredPlan(): Promise<{ ok: boolean; mismatches: string[] }> {
@@ -120,10 +120,9 @@ export class PlanningService {
     return { ok: mismatches.length === 0, mismatches };
   }
 
-  // ── internals ─────────────────────────────────────────────────────────────
-
+  // internals
   /**
-   * DRY RUN for AI previews: load the real input, let `tweak` change the in-memory copy
+   * Dry run for AI previews: load the real input, let `tweak` change the in-memory copy
    * (e.g. a receipt's ETA), run the engine, and report which line plans would change.
    * Nothing is written. Possible only because the engine is a pure function.
    */
@@ -267,8 +266,7 @@ export class PlanningService {
     );
   }
 
-  // ── exceptions (DESIGN.md §7) ─────────────────────────────────────────────
-
+  // exceptions (DESIGN.md §7)
   private async syncExceptions(
     tx: Tx,
     skuId: number,
@@ -526,21 +524,21 @@ export class PlanningService {
       }
     }
 
-    // Who now holds the boxes this line used to hold, and is ahead of it in the queue?
-    const boxes = new Set(
+    // Which lines ahead of this one in the queue now use buckets this line used before?
+    const oldKeys = new Set(
       line.allocations.map((a) => `${a.locationId}:${a.receiptId ?? 'shelf'}`),
     );
     const takers = new Set<string>();
     for (const other of plan.lines.slice(0, index)) {
       const had = before.find((l) => l.id === other.lineId);
-      const hadBoxes = new Set(
+      const otherOldKeys = new Set(
         (had?.allocations ?? []).map(
           (a) => `${a.locationId}:${a.receiptId ?? 'shelf'}`,
         ),
       );
       for (const a of other.allocations) {
         const key = `${a.locationId}:${a.receiptId ?? 'shelf'}`;
-        if (boxes.has(key) && !hadBoxes.has(key) && had)
+        if (oldKeys.has(key) && !otherOldKeys.has(key) && had)
           takers.add(had.order.orderNumber);
       }
     }

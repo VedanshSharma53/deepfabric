@@ -23,7 +23,7 @@ Allowed action types (nothing else exists):
 - CHANGE_PRIORITY: change an order's priority. Needs orderNumber + priority.
 
 Rules:
-- Use ONLY codes that appear in the reference data (receipt codes, order numbers, location codes, SKU codes). Map names to codes using it ("the Acme order" -> its order number, "Pune" -> its location code).
+- Use only codes that appear in the reference data (receipt codes, order numbers, location codes, SKU codes). Map names to codes using it ("the Acme order" -> its order number, "Pune" -> its location code).
 - Dates as YYYY-MM-DD. Resolve relative dates ("the 20th", "tomorrow") from today's date in the reference data.
 - evidence = the exact words of the note that led to the action. confidence = 0..1.
 - If part of the note asks for something that is not an allowed action, or is too vague, put that part in "unclear" instead of guessing.
@@ -43,7 +43,7 @@ Use only facts given. Do not invent numbers, dates or actions.`;
 
 /**
  * Claude via the official SDK. Structured outputs force the reply into our zod schema, but the
- * result is STILL validated by AiService afterwards (ids, states, dates) before anyone can apply it.
+ * result is still validated by AiService afterwards (ids, states, dates) before anyone can apply it.
  */
 export class ClaudeProvider implements AiProvider {
   readonly name = 'CLAUDE' as const;

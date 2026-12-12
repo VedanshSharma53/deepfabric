@@ -172,7 +172,7 @@ export interface OrderFilters {
 
 export interface LineInput { id?: number; skuId: number; qty: number; preferredLocationId?: number | null }
 
-// ── AI (DESIGN.md §10) ──
+// AI (DESIGN.md §10)
 export type AiActionType = 'DELAY_RECEIPT' | 'EXPEDITE_RECEIPT' | 'REASSIGN_LOCATION' | 'OVERRIDE_PROMISE' | 'CHANGE_PRIORITY';
 
 export interface PreviewChange {

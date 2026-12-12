@@ -26,12 +26,12 @@ const baseUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1';
 
 /**
  * Any change can trigger a replan of a SKU, which can move promises, stock and exceptions
- * on OTHER orders too. So every write marks all planning data as stale, and every visible
- * list refetches. Simple and always correct.
+ * on other orders too. So every write marks all planning data as stale, and every visible
+ * list refetches.
  */
 const PLAN = ['Order', 'Inventory', 'Receipt', 'Exception'] as const;
 
-// RTK Query owns all SERVER data: fetching, caching, loading/error flags, refetching.
+// RTK Query owns all server data: fetching, caching, loading/error flags, refetching.
 export const api = createApi({
   reducerPath: 'api',
   baseQuery: fetchBaseQuery({
@@ -45,12 +45,12 @@ export const api = createApi({
   }),
   tagTypes: [...PLAN, 'Ai'],
   endpoints: (build) => ({
-    // ── reference data ──
+    // reference data
     getUsers: build.query<User[], void>({ query: () => '/users' }),
     getSkus: build.query<Sku[], void>({ query: () => '/skus' }),
     getLocations: build.query<Location[], void>({ query: () => '/locations' }),
 
-    // ── orders ──
+    // orders
     getOrders: build.query<Page<OrderSummary>, OrderFilters>({
       query: (f) => ({
         url: '/orders',
@@ -102,7 +102,7 @@ export const api = createApi({
       invalidatesTags: [...PLAN],
     }),
 
-    // ── supply ──
+    // supply
     getInventory: build.query<InventoryRow[], { skuId?: number } | void>({
       query: (arg) => ({ url: '/inventory', params: arg && arg.skuId ? { skuId: arg.skuId } : undefined }),
       providesTags: ['Inventory'],
@@ -140,7 +140,7 @@ export const api = createApi({
       invalidatesTags: [...PLAN],
     }),
 
-    // ── exceptions ──
+    // exceptions
     getExceptions: build.query<ExceptionRow[], { type?: string; status?: string; priority?: string; q?: string }>({
       query: (f) => ({ url: '/exceptions', params: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }),
       providesTags: ['Exception'],
@@ -154,7 +154,7 @@ export const api = createApi({
       invalidatesTags: ['Exception', 'Order'],
     }),
 
-    // ── AI: proposals change nothing, so they invalidate nothing. Only "apply" does. ──
+    // AI: proposals change nothing, so they invalidate nothing. Only "apply" does.
     getAiStatus: build.query<{ provider: 'CLAUDE' | 'FALLBACK'; model: string }, void>({
       query: () => '/ai/status',
     }),
@@ -183,7 +183,7 @@ export const api = createApi({
       providesTags: ['Ai'],
     }),
 
-    // ── admin ──
+    // admin
     getPlanCheck: build.query<{ ok: boolean; mismatches: string[] }, void>({
       query: () => '/admin/plan-check',
       providesTags: [...PLAN],

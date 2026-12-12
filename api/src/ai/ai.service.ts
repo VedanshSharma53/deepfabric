@@ -31,7 +31,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * AI features (DESIGN.md §10): propose → validate → preview → a person applies → audit.
  * The AI never writes to the database. It only produces proposals; applying one calls the
- * SAME service method as the matching button, so every rule (versions, states, locks, replan)
+ * same service method as the matching button, so every rule (versions, states, locks, replan)
  * still applies.
  */
 @Injectable()
@@ -64,8 +64,7 @@ export class AiService {
     };
   }
 
-  // ── Feature A: planner note → proposed actions ─────────────────────────────
-
+  // Feature A: planner note → proposed actions
   async proposeFromNote(note: string, user: AuthUser) {
     const context = await this.noteContext();
     const started = Date.now();
@@ -96,8 +95,7 @@ export class AiService {
     return { interactionId: interaction.id, provider, ...output };
   }
 
-  // ── Feature B: exception summary with recommended actions ──────────────────
-
+  // Feature B: exception summary with recommended actions
   async summarizeException(exceptionId: number, user: AuthUser) {
     const facts = await this.exceptionFacts(exceptionId);
     const started = Date.now();
@@ -130,12 +128,11 @@ export class AiService {
     return { interactionId: interaction.id, provider, ...output };
   }
 
-  // ── Apply / reject ─────────────────────────────────────────────────────────
-
+  // Apply / reject
   /**
    * Applies the ticked actions. Claiming the interaction (PROPOSED → APPLIED in one conditional
    * update) makes this idempotent: a double click applies once, the second gets 409.
-   * Each action is re-validated against the database as it is NOW, then run through the normal service.
+   * Each action is re-validated against current data, then run through the normal service.
    */
   async apply(interactionId: number, actionIds: number[], user: AuthUser) {
     const interaction = await this.prisma.aiInteraction.findUnique({
@@ -213,8 +210,7 @@ export class AiService {
     });
   }
 
-  // ── validation: the AI's words → checked, resolved, previewed action ───────
-
+  // validation: the AI's words → checked, resolved, previewed action
   private async validate(
     id: number,
     p: Proposal,
@@ -412,7 +408,7 @@ export class AiService {
     };
   }
 
-  /** Runs one checked action through the SAME service the UI button uses. */
+  /** Runs one checked action through the same service the UI button uses. */
   private async execute(
     a: ValidatedAction,
     user: AuthUser,
@@ -463,8 +459,7 @@ export class AiService {
     }
   }
 
-  // ── context and facts ──────────────────────────────────────────────────────
-
+  // context and facts
   /** Claude first; if it fails or isn't configured, the rules fallback. The error is kept for the log. */
   private async withFallback<T>(call: (p: AiProvider) => Promise<T>) {
     if (this.primary !== this.fallback) {
@@ -530,7 +525,7 @@ export class AiService {
   }
 
   /**
-   * Facts + CANDIDATE actions for one exception, all computed by our code.
+   * Facts and candidate actions for one exception, all computed by our code.
    * Candidates: other locations with enough free stock, expediting the receipt the line waits on,
    * raising priority, recording an agreed date. Each is validated and previewed like any proposal.
    */

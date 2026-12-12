@@ -1,7 +1,7 @@
 /**
  * Contract for the allocation engine (docs/DESIGN.md §6).
  *
- * The engine plans ONE SKU at a time. It is a pure function: it gets everything it needs
+ * The engine plans one SKU at a time. It is a pure function: it gets everything it needs
  * through PlanInput, never touches the database or the clock, and returns the same
  * PlanResult for the same input every time.
  *

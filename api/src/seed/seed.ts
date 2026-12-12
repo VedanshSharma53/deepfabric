@@ -1,11 +1,11 @@
 /**
- * Demo data, created THROUGH THE REAL SERVICES (not raw inserts), so every row has the same
+ * Demo data, created through the services (not raw inserts), so every row has the same
  * audit trail, movements, allocations and exceptions a user would produce in the UI.
  *
  *   npm run seed            (wipes the database first!)
  *
  * Dates are relative to today, so the demo always looks current.
- * Story it tells (sample data rules from the brief):
+ * Scenarios covered (sample data rules from the brief):
  *  - 3 locations, 12 SKUs, 5 receipts incl. one DELAYED, one CANCELED, one OVERDUE
  *  - ~24 orders with competing demand, partial allocations, backorders, a split,
  *    a promise override, a late HIGH order displacing a LOW one, shipped and canceled orders.
@@ -34,7 +34,7 @@ async function main() {
   const today = app.get(ClockService).today();
   const day = (n: number) => addDays(today, n);
 
-  // ── wipe (children before parents) ──
+  // wipe (children before parents)
   await prisma.auditLog.deleteMany();
   await prisma.aiInteraction.deleteMany();
   await prisma.planException.deleteMany();
@@ -49,7 +49,7 @@ async function main() {
   await prisma.location.deleteMany();
   await prisma.user.deleteMany();
 
-  // ── people (auth stub, D10) ──
+  // people (auth stub, D10)
   const asha = await prisma.user.create({
     data: { name: 'Asha (Planner)', role: 'PLANNER' },
   });
@@ -66,7 +66,7 @@ async function main() {
     role: 'SUPERVISOR',
   };
 
-  // ── master data ──
+  // master data
   const loc: Record<string, number> = {};
   for (const [code, name] of [
     ['HYD', 'Hyderabad DC'],
@@ -97,7 +97,7 @@ async function main() {
     ).id;
   }
 
-  // ── opening stock (as adjustments, so the ledger and the timeline have it) ──
+  // opening stock (as adjustments, so the ledger and the timeline have it)
   const stock: [string, string, number][] = [
     ['SKU-1001', 'HYD', 30],
     ['SKU-1001', 'BLR', 10],
@@ -130,7 +130,7 @@ async function main() {
     );
   }
 
-  // ── inbound receipts ──
+  // inbound receipts
   const rc: Record<string, number> = {};
   const inbound: [
     string,
@@ -161,7 +161,7 @@ async function main() {
     rc[code] = r.id;
   }
 
-  // ── orders ──
+  // orders
   type L = [string, number, string?]; // sku, qty, preferred location
   const mk = (
     n: string,
@@ -243,7 +243,7 @@ async function main() {
     (await prisma.order.findUniqueOrThrow({ where: { orderNumber: n } }))
       .version;
 
-  // ── events that create the interesting cases ──
+  // events that create the exception scenarios
   // 1. R-102 slips by 6 days → SUPPLY_RISK + LATE_PROMISE on the monitor orders
   const r102 = await prisma.receipt.findUniqueOrThrow({
     where: { id: rc['R-102'] },

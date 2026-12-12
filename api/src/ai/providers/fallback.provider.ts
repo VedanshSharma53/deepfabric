@@ -58,8 +58,7 @@ export class FallbackProvider implements AiProvider {
   }
 }
 
-// ── note reading ────────────────────────────────────────────────────────────
-
+// note reading
 const VERB_SPLIT =
   /\s+(?:and|also|then|plus)\s+(?=(?:move|ship|expedite|push|delay|make|set|promise|tell|bump|escalate|change|reassign|switch|R-|SO-)\b)/i;
 
@@ -284,8 +283,7 @@ function escape(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// ── summary ranking ─────────────────────────────────────────────────────────
-
+// summary ranking
 type Change = ExceptionFacts['candidates'][number]['preview'][number];
 
 function score(preview: Change[], orderNumber: string, lineNo: number) {

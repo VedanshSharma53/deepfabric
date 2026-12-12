@@ -37,8 +37,7 @@ export class OrdersService {
     private readonly audit: AuditService,
   ) {}
 
-  // ── reads ─────────────────────────────────────────────────────────────────
-
+  // reads
   async list(query: ListOrdersQuery) {
     const where: Prisma.OrderWhereInput = {
       status: query.status as OrderStatus | undefined,
@@ -203,8 +202,7 @@ export class OrdersService {
     return { ...order, audit };
   }
 
-  // ── create / edit ─────────────────────────────────────────────────────────
-
+  // create / edit
   async create(dto: CreateOrderDto, user: AuthUser) {
     const skuIds = dto.confirm ? dto.lines.map((l) => l.skuId) : [];
     return this.planning.run(skuIds, user.id, (tx) =>
@@ -217,7 +215,7 @@ export class OrdersService {
     const skuIds = orders
       .filter((o) => o.confirm)
       .flatMap((o) => o.lines.map((l) => l.skuId));
-    // One transaction and ONE replan per SKU at the end, however many orders are created.
+    // One transaction and one replan per SKU at the end, however many orders are created.
     const created = await this.planning.run(skuIds, user.id, async (tx) => {
       const out = [];
       for (const dto of orders) out.push(await this.insert(tx, dto, user));
@@ -267,7 +265,7 @@ export class OrdersService {
         `Order ${order.orderNumber} is ${order.status}; it can no longer be edited`,
       );
     }
-    // Lock old AND new SKUs: a line may move from one SKU to another.
+    // Lock old and new SKUs: a line may move from one SKU to another.
     const skuIds =
       order.status === 'CONFIRMED'
         ? [
@@ -358,8 +356,7 @@ export class OrdersService {
     });
   }
 
-  // ── state machine ─────────────────────────────────────────────────────────
-
+  // state machine
   async confirm(id: number, version: number, user: AuthUser) {
     const order = await this.load(id);
     return this.planning.run(skusOf(order), user.id, async (tx) => {
@@ -408,7 +405,7 @@ export class OrdersService {
     });
   }
 
-  /** Stock leaves the building: on-hand goes down, a SHIPMENT movement is written. */
+  /** Ship: on-hand goes down and a SHIPMENT movement is written. */
   async ship(id: number, version: number, user: AuthUser) {
     const order = await this.load(id);
     return this.planning.run(skusOf(order), user.id, async (tx) => {
@@ -490,7 +487,7 @@ export class OrdersService {
 
   /**
    * D6 split shipment. `shipNow` says how much of each line stays on this order (to ship now);
-   * the remainder moves to a follow-up order "<number>-S<n>" with the SAME priority and
+   * the remainder moves to a follow-up order "<number>-S<n>" with the same priority and
    * createdAt, so it keeps its place in the queue.
    */
   async splitShipment(id: number, dto: SplitShipmentDto, user: AuthUser) {
@@ -594,8 +591,7 @@ export class OrdersService {
     });
   }
 
-  // ── line-level planner actions ────────────────────────────────────────────
-
+  // line-level planner actions
   async reassignLocation(
     lineId: number,
     dto: ReassignLocationDto,
@@ -656,8 +652,7 @@ export class OrdersService {
     });
   }
 
-  // ── helpers ───────────────────────────────────────────────────────────────
-
+  // helpers
   private async load(id: number) {
     const order = await this.prisma.order.findUnique({
       where: { id },
@@ -682,7 +677,7 @@ export class OrdersService {
   }
 
   /**
-   * Status change guarded by both the expected status AND the version.
+   * Status change guarded by both the expected status and the version.
    * 0 rows updated → either the status is wrong (409 with a clear message) or someone saved first.
    */
   private async transition(
