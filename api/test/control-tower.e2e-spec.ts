@@ -1,0 +1,313 @@
+/**
+ * API tests against a real MySQL test database (control_tower_test), "today" = 2026-12-08.
+ * Each test starts from an empty world: 2 users, HYD + BLR, one SKU.
+ */
+import {
+  addStock,
+  anon,
+  as,
+  freshWorld,
+  lineOf,
+  onHand,
+  order,
+  startApp,
+  World,
+} from './helpers';
+import { INestApplication } from '@nestjs/common';
+import { PrismaService } from '../src/prisma/prisma.service';
+
+let app: INestApplication;
+let prisma: PrismaService;
+let w: World;
+
+beforeAll(async () => {
+  ({ app, prisma } = await startApp());
+});
+afterAll(async () => {
+  await app.close();
+});
+beforeEach(async () => {
+  w = await freshWorld(app, prisma);
+});
+
+async function planIsReproducible() {
+  const res = await as(w, w.planner).get('/admin/plan-check');
+  expect(res.body).toEqual({ ok: true, mismatches: [] });
+}
+
+describe('auth stub (D10) and validation', () => {
+  it('rejects requests without a user, allows public health', async () => {
+    await anon(app).get('/api/v1/orders').expect(401);
+    await anon(app).get('/api/v1/health').expect(200);
+  });
+
+  it('rejects bad input with 400', async () => {
+    const res = await as(w, w.planner).post('/orders', {
+      orderNumber: 'x',
+      lines: [],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('only a supervisor may replan everything', async () => {
+    await as(w, w.planner).post('/admin/replan').expect(403);
+    await as(w, w.supervisor).post('/admin/replan').expect(201);
+  });
+});
+
+describe('receipts', () => {
+  async function receipt(qty: number, eta = '2026-12-12') {
+    const res = await as(w, w.planner).post('/receipts', {
+      receiptCode: `R-${Date.now() % 1000000}`,
+      skuId: w.sku,
+      locationId: w.HYD,
+      qty,
+      expectedArrivalDate: eta,
+    });
+    expect(res.status).toBe(201);
+    return res.body as { id: number; version: number };
+  }
+
+  it('receive is idempotent: a second click does not add stock twice', async () => {
+    const r = await receipt(10);
+    const first = await as(w, w.planner).post(`/receipts/${r.id}/receive`);
+    const second = await as(w, w.planner).post(`/receipts/${r.id}/receive`);
+    expect(first.body.alreadyReceived).toBe(false);
+    expect(second.body.alreadyReceived).toBe(true);
+    expect(await onHand(w, w.HYD)).toBe(10);
+    expect(
+      await prisma.inventoryMovement.count({ where: { type: 'RECEIPT' } }),
+    ).toBe(1);
+  });
+
+  it('receive is idempotent under concurrency (5 parallel clicks)', async () => {
+    const r = await receipt(10);
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        as(w, w.planner).post(`/receipts/${r.id}/receive`),
+      ),
+    );
+    expect(results.every((x) => x.status === 201)).toBe(true);
+    expect(
+      results.filter((x) => x.body.alreadyReceived === false),
+    ).toHaveLength(1);
+    expect(await onHand(w, w.HYD)).toBe(10);
+    expect(
+      await prisma.inventoryMovement.count({ where: { type: 'RECEIPT' } }),
+    ).toBe(1);
+  });
+
+  it('a delayed receipt moves the promise and raises SUPPLY_RISK + PROMISE_SLIPPED', async () => {
+    const r = await receipt(10, '2026-12-10');
+    const o = await order(w, 5, { requested: '2026-12-11' });
+    expect(
+      (await lineOf(w, o.id)).promisedDate?.toISOString().slice(0, 10),
+    ).toBe('2026-12-10');
+
+    await as(w, w.planner)
+      .patch(`/receipts/${r.id}`, {
+        version: r.version,
+        expectedArrivalDate: '2026-12-15',
+        reason: 'carrier delay',
+      })
+      .expect(200);
+    const line = await lineOf(w, o.id);
+    expect(line.promisedDate?.toISOString().slice(0, 10)).toBe('2026-12-15');
+    const types = (
+      await prisma.planException.findMany({
+        where: { orderLineId: line.id, status: 'OPEN' },
+      })
+    )
+      .map((e) => e.type)
+      .sort();
+    expect(types).toEqual(['LATE_PROMISE', 'PROMISE_SLIPPED', 'SUPPLY_RISK']);
+    await planIsReproducible();
+  });
+});
+
+describe('optimistic locking', () => {
+  it('a stale version gets 409 and changes nothing', async () => {
+    await addStock(w, w.HYD, 10); // balance now version 1
+    const stale = await as(w, w.planner).post('/inventory/adjustments', {
+      skuId: w.sku,
+      locationId: w.HYD,
+      delta: 5,
+      reason: 'recount',
+      version: 0,
+    });
+    expect(stale.status).toBe(409);
+    expect(await onHand(w, w.HYD)).toBe(10);
+  });
+
+  it('two planners editing the same order: the second save gets 409', async () => {
+    const o = await order(w, 2, { confirm: false });
+    await as(w, w.planner)
+      .patch(`/orders/${o.id}`, { version: o.version, customerName: 'A' })
+      .expect(200);
+    await as(w, w.planner)
+      .patch(`/orders/${o.id}`, { version: o.version, customerName: 'B' })
+      .expect(409);
+  });
+});
+
+describe('replanning', () => {
+  it('adding stock re-plans: the backorder clears and its exception auto-resolves', async () => {
+    await addStock(w, w.HYD, 4);
+    const o = await order(w, 10);
+    let line = await lineOf(w, o.id);
+    expect(line.backorderedQty).toBe(6);
+    expect(
+      await prisma.planException.count({
+        where: { orderLineId: line.id, type: 'BACKORDER', status: 'OPEN' },
+      }),
+    ).toBe(1);
+
+    await addStock(w, w.HYD, 6);
+    line = await lineOf(w, o.id);
+    expect(line.backorderedQty).toBe(0);
+    expect(line.promisedDate?.toISOString().slice(0, 10)).toBe('2026-12-08');
+    expect(
+      await prisma.planException.count({
+        where: { orderLineId: line.id, type: 'BACKORDER', status: 'RESOLVED' },
+      }),
+    ).toBe(1);
+    await planIsReproducible();
+  });
+
+  it('cancelling an order releases its stock to the next order in line', async () => {
+    await addStock(w, w.HYD, 10);
+    const first = await order(w, 10);
+    const second = await order(w, 10);
+    expect((await lineOf(w, second.id)).backorderedQty).toBe(10);
+
+    await as(w, w.planner)
+      .post(`/orders/${first.id}/cancel`, {
+        version: first.version,
+        reasonCode: 'CUSTOMER_REQUEST',
+        note: 'no longer needed',
+      })
+      .expect(201);
+    const line = await lineOf(w, second.id);
+    expect(line.backorderedQty).toBe(0);
+    expect(line.allocations.reduce((s, a) => s + a.qty, 0)).toBe(10);
+    expect(await lineOf(w, first.id).then((l) => l.allocations.length)).toBe(0);
+    await planIsReproducible();
+  });
+
+  it('a HIGH order created later takes the stock from a LOW one (D1), with the cause named', async () => {
+    await addStock(w, w.HYD, 10);
+    const low = await order(w, 10, { priority: 'LOW' });
+    await order(w, 10, { priority: 'HIGH' });
+    const line = await lineOf(w, low.id);
+    expect(line.backorderedQty).toBe(10);
+    const slip = await prisma.planException.findFirstOrThrow({
+      where: { orderLineId: line.id, type: 'PROMISE_SLIPPED' },
+    });
+    expect(JSON.stringify(slip.details)).toContain('higher-priority');
+  });
+});
+
+describe('order lifecycle', () => {
+  it('fulfil → ship takes stock off the shelf; a planner cannot cancel while FULFILLING (D12)', async () => {
+    await addStock(w, w.HYD, 10);
+    const o = await order(w, 4);
+    const started = await as(w, w.planner)
+      .post(`/orders/${o.id}/start-fulfillment`, { version: o.version })
+      .expect(201);
+
+    await as(w, w.planner)
+      .post(`/orders/${o.id}/cancel`, {
+        version: started.body.version,
+        reasonCode: 'OTHER',
+        note: 'try',
+      })
+      .expect(403);
+
+    await as(w, w.planner)
+      .post(`/orders/${o.id}/ship`, { version: started.body.version })
+      .expect(201);
+    expect(await onHand(w, w.HYD)).toBe(6);
+    expect(
+      await prisma.inventoryMovement.count({ where: { type: 'SHIPMENT' } }),
+    ).toBe(1);
+    expect(await prisma.allocation.count()).toBe(0);
+  });
+
+  it('start-fulfillment is refused while a line waits for inbound; split ships the ready part (D6)', async () => {
+    await addStock(w, w.HYD, 3);
+    const o = await order(w, 8);
+    await as(w, w.planner)
+      .post(`/orders/${o.id}/start-fulfillment`, { version: o.version })
+      .expect(409);
+
+    const split = await as(w, w.planner).post(
+      `/orders/${o.id}/split-shipment`,
+      {
+        version: o.version,
+        shipNow: [{ lineId: o.lines[0].id, qty: 3 }],
+        reason: 'ship what we have',
+      },
+    );
+    expect(split.status).toBe(201);
+    expect(split.body.followUp.orderNumber).toBe(`${o.orderNumber}-S1`);
+    expect((await lineOf(w, o.id)).backorderedQty).toBe(0);
+    expect((await lineOf(w, split.body.followUp.id)).backorderedQty).toBe(5);
+    await planIsReproducible();
+  });
+});
+
+describe('exceptions', () => {
+  it('OPEN → ACKNOWLEDGED (note kept) → RESOLVED by the replan; acknowledging twice is 409', async () => {
+    const o = await order(w, 5, { priority: 'HIGH' });
+    const line = await lineOf(w, o.id);
+    const ex = await prisma.planException.findFirstOrThrow({
+      where: { orderLineId: line.id, type: 'BACKORDER' },
+    });
+
+    const ack = await as(w, w.planner).post(
+      `/exceptions/${ex.id}/acknowledge`,
+      { note: 'calling supplier' },
+    );
+    expect(ack.status).toBe(201);
+    expect(ack.body.status).toBe('ACKNOWLEDGED');
+    await as(w, w.planner)
+      .post(`/exceptions/${ex.id}/acknowledge`, { note: 'again' })
+      .expect(409);
+
+    await addStock(w, w.HYD, 5);
+    const after = await prisma.planException.findUniqueOrThrow({
+      where: { id: ex.id },
+    });
+    expect(after.status).toBe('RESOLVED');
+    expect(after.note).toBe('calling supplier');
+  });
+});
+
+describe('concurrency', () => {
+  it('parallel confirms never oversell: 10 in stock, 5 orders of 4 confirmed at once', async () => {
+    await addStock(w, w.HYD, 10);
+    const drafts = [];
+    for (let i = 0; i < 5; i++)
+      drafts.push(await order(w, 4, { confirm: false }));
+
+    const results = await Promise.all(
+      drafts.map((d) =>
+        as(w, w.planner).post(`/orders/${d.id}/confirm`, {
+          version: d.version,
+        }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+
+    const shelf = await prisma.allocation.aggregate({
+      _sum: { qty: true },
+      where: { receiptId: null },
+    });
+    expect(shelf._sum.qty).toBe(10);
+    const backordered = await prisma.orderLine.aggregate({
+      _sum: { backorderedQty: true },
+    });
+    expect(backordered._sum.backorderedQty).toBe(10);
+    await planIsReproducible();
+  });
+});
