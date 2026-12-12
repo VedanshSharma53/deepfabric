@@ -40,11 +40,11 @@ planner can act. Every change is audited. Two AI helpers propose actions but nev
 ```
 React + TS + Redux Toolkit (RTK Query)   ──HTTP /api/v1──►   NestJS API   ──Prisma──►   MySQL 8
    pages: Orders, Order detail,                              modules (see §9)            tables (see §4)
-   Supply, Exceptions, AI review                             PlanningService ─► engine (pure function, no DB)
+   Supply, Exceptions, AI assist                             PlanningService ─► engine (pure function, no DB)
 ```
 
 **Core idea:** the allocation engine is a **pure function**. Same inputs → same outputs, no DB, no clock, no randomness.
-Everything that changes supply or demand calls `PlanningService.replan(skuIds)` inside the same DB transaction.
+Everything that changes supply or demand goes through `PlanningService.run(skuIds, userId, work)`: one transaction that locks the SKU rows, applies the change, replans those SKUs and syncs exceptions.
 
 ---
 
@@ -286,7 +286,7 @@ Recomputed after every replan for the affected lines.
 **Lifecycle:** condition true → OPEN (only if no open one of that type exists for the line). Planner may ACKNOWLEDGE (with note).
 Condition false after a replan → RESOLVED (AUTO). Every transition is audited.
 
-**Risk score** (for "sort by risk"): `priorityWeight × (1 + daysLate + (backordered > 0 ? 5 : 0))`
+**Risk score** (for "sort by risk"): `priorityWeight × (daysLate + (backordered > 0 ? 5 : 0)) + openExceptions`
 with weights HIGH 3, MED 2, LOW 1. Simple and explainable; tune later.
 
 ---
@@ -311,12 +311,12 @@ with weights HIGH 3, MED 2, LOW 1. Simple and explainable; tune later.
 
 | Module | Responsibility |
 |---|---|
-| `common` | PrismaService, ActorGuard (auth stub), exception filter, request-id |
+| `common` | ActorGuard + RolesGuard (auth stub), Prisma exception filter, clock, dates, version check, risk score |
 | `catalog` | SKUs, locations |
 | `inventory` | balances, adjustments, ATP view, SKU timeline |
 | `receipts` | CRUD + transitions (receive, cancel, update ETA) |
 | `orders` | CRUD, lines, transitions, search/filter/sort |
-| `planning` | `engine.ts` (pure) + `PlanningService.replan()` (load → engine → persist → exceptions) |
+| `planning` | `engine.ts` (pure) + `PlanningService.run()` (lock → change → engine → persist → exceptions), plan check, dry-run `simulate()` |
 | `exceptions` | queue, acknowledge, planner actions |
 | `audit` | `AuditService.record()` used by every module, read API |
 | `ai` | provider interface (`FallbackProvider`, `ClaudeProvider`), the two features, interaction log |
@@ -326,20 +326,23 @@ with weights HIGH 3, MED 2, LOW 1. Simple and explainable; tune later.
 GET  /skus · POST /skus                     GET /locations · POST /locations
 GET  /inventory            (balances + ATP)  POST /inventory/adjustments {skuId, locationId, delta, reason, version}
 GET  /skus/:id/timeline    (supply + demand events)
-GET  /receipts · POST /receipts · PATCH /receipts/:id {eta?, qty?, reason, version}
+GET  /receipts · POST /receipts · PATCH /receipts/:id {expectedArrivalDate?, qty?, status?, reason, version}
 POST /receipts/:id/receive · POST /receipts/:id/cancel {reason}
-GET  /orders?q=&status=&priority=&exception=&from=&to=&sort=promised|risk|oldest&page=
+GET  /orders?q=&status=&priority=&exceptionType=&from=&to=&sort=newest|oldest|promised|risk&page=&pageSize=
 POST /orders · POST /orders/bulk · GET /orders/:id · PATCH /orders/:id {…, version}
-POST /orders/:id/confirm | /start-fulfillment | /ship | /cancel
+POST /orders/:id/confirm | /start-fulfillment | /ship   {version}
+POST /orders/:id/cancel                  {reasonCode, note, version}
 POST /order-lines/:id/reassign-location {locationId, reason}
 POST /order-lines/:id/override-promise   {date, reason}
-POST /orders/:id/split-shipment          {shipNow: [{lineId, qty}], reason} → creates follow-up order
-POST /receipts/:id/expedite              {eta, reason}
+POST /orders/:id/split-shipment          {shipNow: [{lineId, qty}], reason, version} → creates follow-up order
+POST /receipts/:id/expedite              {expectedArrivalDate, reason, version}
 GET  /exceptions?type=&status=&priority=  · POST /exceptions/:id/acknowledge {note}
 GET  /audit?entityType=&entityId=
-POST /ai/notes/parse {text} → proposal      POST /ai/interactions/:id/apply {selectedActionIds}
+POST /ai/note-actions {note} → proposals    POST /ai/interactions/:id/apply {actionIds}
 POST /ai/exceptions/:id/summary             POST /ai/interactions/:id/reject
-POST /admin/replan
+GET  /ai/status · GET /ai/interactions
+GET  /exceptions/summary · GET /users · GET /health
+POST /admin/replan (supervisor) · GET /admin/plan-check
 ```
 Errors: 400 validation · 404 not found · 409 version / state conflict. Same JSON shape everywhere.
 
@@ -349,7 +352,7 @@ Errors: 400 validation · 404 not found · 409 version / state conflict. Same JS
 
 ### A. Planner note → structured actions
 "R-104 slipped to the 20th, move A103 to Pune" → list of proposed actions, each with
-`type` (one of the four planner actions), target, params, `confidence`, and `evidence` (the words it came from).
+`type` (one of five planner actions: delay receipt, expedite receipt, reassign location, override promise, change priority), target, params, `confidence`, and `evidence` (the words it came from).
 - The server **validates** each proposal: do the receipt and order exist, is the date valid, is the state legal?
 - **Preview:** run the pure engine on a copy (dry run) to show before/after promises. This is possible only
   because the engine has no side effects.
@@ -358,7 +361,7 @@ Errors: 400 validation · 404 not found · 409 version / state conflict. Same JS
 
 ### B. Exception summary
 For one exception: **What happened · Current plan · Next best actions**. Built from real facts (order, allocations,
-SKU timeline). Each suggested action is a button that opens the normal confirm dialog. It is never auto-applied.
+stock per location, open receipts). Our code builds the candidate actions and previews each with the engine; the AI writes the text and picks which candidates to recommend. The planner ticks and applies them; each is re-validated at apply time. Nothing is auto-applied.
 
 ### Safety
 LLM output is **never trusted**: schema-validated, IDs checked against the DB, numbers recomputed by our code.
@@ -375,7 +378,7 @@ output, latency, decision). **No API key → `FallbackProvider`** (rules/templat
 | Order detail | Header + transitions · lines (requested / allocated / backordered / location / promise + reason) · SKU timeline · planner actions · audit trail |
 | Supply | Balances + time-phased ATP · receipts with receive / cancel / expedite · adjustments with reason |
 | Exceptions | Queue with filters, acknowledge, actions, AI summary panel |
-| AI review | Note box → proposals with confidence and evidence → before/after preview → apply selected |
+| AI assist | Note box → proposals with confidence and evidence → before/after preview → apply selected |
 
 State: **RTK Query** for server data (cache tags invalidate after mutations), a small **UI slice** (filters, actor),
 `useState` for form fields. Every page has loading, empty and error states. A 409 shows a "reload" prompt.
@@ -400,7 +403,7 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
 | D3 | **One location per line**, no automatic splitting (splitting is the planner's "split shipment"). With no preferred location: pick the location that covers the full qty earliest → else the one covering the most → else lowest location code. Always the same answer for the same data. | ✅ Decided |
 | D4 | **Tie-breaker uses `created_at`**, as the brief says. Known alternative (in README): confirmation time, so a draft that sat for a week doesn't jump ahead of orders confirmed before it. | ✅ Decided |
 | D5 | **Backordered line has no promised date.** Reason says "N units short". If the SKU has `lead_time_days`, the UI adds a hint "est. by lead time: 22 Dec" (a hint, not a promise). Rejected: promising `today + lead time`, because that would be promising stock nobody has ordered. | ✅ Decided |
-| D6 | **Ship complete + split shipment.** An order starts fulfilling only when every line is in stock. To avoid one missing line blocking everything, the planner can split: ready quantities ship now, the rest moves to a follow-up order (`A103-2`, `parent_order_id`) with the same priority and `created_at`, so it keeps its queue place. Rejected: (a) ship complete only, where one missing line blocks the order; (c) line-level statuses, which add more states and tests. | ✅ Decided |
+| D6 | **Ship complete + split shipment.** An order starts fulfilling only when every line is in stock. To avoid one missing line blocking everything, the planner can split: ready quantities ship now, the rest moves to a follow-up order (`SO-2020-S1`, `parent_order_id`) with the same priority and `created_at`, so it keeps its queue place. Rejected: (a) ship complete only, where one missing line blocks the order; (c) line-level statuses, which add more states and tests. | ✅ Decided |
 | D7 | **Exceptions are stored** with a lifecycle (OPEN → ACKNOWLEDGED → RESOLVED, auto-resolved by replan), not computed on the fly. The brief asks for an exception lifecycle, and a planner's acknowledgement and note must be remembered. | ✅ Decided |
 | D8 | **Receive full quantity only.** Partial receipts are a next step. | ✅ Decided |
 | D9 | **Adjustments** are deltas with a required reason **and** the balance version, so a double click makes the second request fail with 409. | ✅ Decided |
