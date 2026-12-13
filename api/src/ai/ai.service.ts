@@ -24,6 +24,7 @@ import {
 import { AiProvider } from './providers/ai-provider';
 import { ClaudeProvider } from './providers/claude.provider';
 import { FallbackProvider } from './providers/fallback.provider';
+import { HostedProvider } from './providers/hosted.provider';
 import { LocalProvider } from './providers/local.provider';
 
 const OPEN_ORDER = ['DRAFT', 'CONFIRMED'] as const;
@@ -41,8 +42,9 @@ export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly fallback = new FallbackProvider();
   /**
-   * AI_PROVIDER=local → open model through Ollama; an Anthropic key → Claude;
-   * otherwise (or AI_PROVIDER=fallback) → rules. The rules are also the backup for both models.
+   * AI_PROVIDER=hosted → Groq (or any OpenAI-compatible API); AI_PROVIDER=local → Ollama;
+   * an Anthropic key → Claude; otherwise (or AI_PROVIDER=fallback) → rules.
+   * The rules are also the backup for every model.
    */
   private readonly primary: AiProvider = pickProvider(this.fallback);
 
@@ -63,7 +65,7 @@ export class AiService {
       model: this.primary.model ?? 'rules',
       today: this.clock.today(),
     };
-    if (!(this.primary instanceof LocalProvider))
+    if (!this.primary.check)
       return { ...base, ready: true, problem: null, installed: [] };
     return { ...base, ...(await this.primary.check()) };
   }
@@ -236,7 +238,12 @@ export class AiService {
     const today = this.clock.today();
     // Models are unreliable at date arithmetic, so they return day counts and we add them here.
     let p = proposal;
-    if (p.date === null && p.daysFromToday !== null)
+    // For a receipt, "3 days late" (shiftDays) is more specific than a count from today,
+    // so if a model fills both, the shift wins (it's applied once the receipt is loaded).
+    const receiptShift =
+      (p.type === 'DELAY_RECEIPT' || p.type === 'EXPEDITE_RECEIPT') &&
+      p.shiftDays !== null;
+    if (p.date === null && p.daysFromToday !== null && !receiptShift)
       p = { ...p, date: addDays(today, p.daysFromToday) };
     const v: ValidatedAction = {
       id,
@@ -732,6 +739,7 @@ function pickProvider(fallback: FallbackProvider): AiProvider {
   const choice = process.env.AI_PROVIDER;
   if (choice === 'fallback') return fallback;
   if (choice === 'local') return new LocalProvider();
+  if (choice === 'hosted') return new HostedProvider();
   if (process.env.ANTHROPIC_API_KEY) return new ClaudeProvider();
   return fallback;
 }

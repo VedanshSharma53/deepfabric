@@ -82,6 +82,7 @@ enum AiProvider {
   FALLBACK
   CLAUDE
   LOCAL
+  HOSTED
 }
 
 enum AiStatus {

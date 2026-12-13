@@ -1,7 +1,7 @@
 // Shapes of what the API returns. Dates arrive as ISO strings ("2026-12-15T00:00:00.000Z").
 
 export type Role = 'PLANNER' | 'SUPERVISOR';
-export type AiProviderName = 'CLAUDE' | 'LOCAL' | 'FALLBACK';
+export type AiProviderName = 'CLAUDE' | 'HOSTED' | 'LOCAL' | 'FALLBACK';
 export type Priority = 'LOW' | 'MED' | 'HIGH';
 export type OrderStatus = 'DRAFT' | 'CONFIRMED' | 'FULFILLING' | 'SHIPPED' | 'CANCELED';
 export type ReceiptStatus = 'PLANNED' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELED';

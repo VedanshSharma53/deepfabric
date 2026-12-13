@@ -56,7 +56,7 @@ export function AssistantPage() {
       </div>
       {status && !status.ready && (
         <div className="notice error">
-          <strong>The local model isn't ready, so the built-in rules will answer.</strong> {status.problem}
+          <strong>The AI model isn't ready, so the built-in rules will answer.</strong> {status.problem}
           {status.installed.length > 0 && <div className="small">Installed models: {status.installed.join(', ')}</div>}
         </div>
       )}

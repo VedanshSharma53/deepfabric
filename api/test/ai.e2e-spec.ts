@@ -239,6 +239,20 @@ describe('AI: checks on what a model returns', () => {
     expect(override.source.date).toBe('2026-12-22'); // today 2026-12-08 + 14
   });
 
+  it('for a receipt, a shift wins over a count from today when a model fills both', async () => {
+    await receipt('R-6', 10, '2026-12-10');
+    modelSays([
+      proposal({ receiptCode: 'R-6', shiftDays: 3, daysFromToday: 3 }), // "3 days late"
+    ]);
+    const res = await as(w, w.planner).post('/ai/note-actions', {
+      note: 'R-6 is 3 days late',
+    });
+    expect(res.body.actions[0]).toMatchObject({
+      valid: true,
+      target: { date: '2026-12-13' }, // 2026-12-10 + 3, not today (12-08) + 3
+    });
+  });
+
   it('refuses a bulk change: more than 5 actions from one note are all invalid', async () => {
     await receipt('R-8', 10, '2026-12-10');
     modelSays(

@@ -8,6 +8,9 @@ For every order line the system decides **where** it ships from, **how much** is
 
 **Stack:** NestJS 10 · Prisma 6 · MySQL 8 · React 18 · TypeScript · Redux Toolkit + RTK Query · Vite
 
+**Live demo:** _link added after deployment_ (Vercel + Render + Aiven + Groq; see [`docs/DEPLOY.md`](docs/DEPLOY.md)).
+The API is on a free plan that sleeps when idle: the first request can take about a minute.
+
 ![Orders sorted by risk](docs/screenshots/orders.jpg)
 
 ## Start here
@@ -17,6 +20,7 @@ For every order line the system decides **where** it ships from, **how much** is
 | 2 minutes | The tour below |
 | 10 minutes | [Where to look](#where-to-look), then [`docs/DESIGN.md`](docs/DESIGN.md) §6 (engine), §8 (concurrency) and §13 (decisions) |
 | The app running | API docs at `http://localhost:3000/api/docs` (Swagger, with "try it out") |
+| To deploy it | [`docs/DEPLOY.md`](docs/DEPLOY.md): Aiven → Render → Vercel, with an optional Groq key for the AI |
 
 ### 2-minute tour
 
@@ -46,7 +50,8 @@ Pick a user in **Acting as** (top right): Asha and Vikram are planners, Meera is
 | [`api/src/receipts/receipts.service.ts`](api/src/receipts/receipts.service.ts) | `receive()`: the idempotent receive |
 | [`api/src/orders/orders.service.ts`](api/src/orders/orders.service.ts) | Order state machine, split shipment, cancel rules |
 | [`api/src/ai/ai.service.ts`](api/src/ai/ai.service.ts) | AI: propose → validate → preview → apply through the normal services |
-| [`api/src/ai/providers/local.provider.ts`](api/src/ai/providers/local.provider.ts) | Local open model through Ollama, output forced into the same schema as Claude's |
+| [`api/src/ai/providers/hosted.provider.ts`](api/src/ai/providers/hosted.provider.ts) | Hosted model (Groq `gpt-oss-20b`, or any OpenAI-compatible API) with strict structured output |
+| [`api/src/ai/providers/local.provider.ts`](api/src/ai/providers/local.provider.ts) | Local open model through Ollama, output forced into the same schema |
 | [`api/scripts/eval.js`](api/scripts/eval.js) | The AI evaluation: fixed notes, expected actions, "unsafe action" count |
 | [`api/src/common/read-cache.ts`](api/src/common/read-cache.ts) | The versioned read cache and ETag |
 | [`api/test/control-tower.e2e-spec.ts`](api/test/control-tower.e2e-spec.ts) | API tests: parallel receive, no oversell, 409s, exception lifecycle |
@@ -97,13 +102,17 @@ Both follow the same steps:
 - The planner applies the ones they want, through the same services the buttons use.
 - Audit rows link to the logged AI interaction.
 
-Three readers sit behind one interface, with the same prompt, output schema and checks:
+Four readers sit behind one interface, with the same prompt, output schema and checks:
 
 | Reader | Setting | Notes |
 |---|---|---|
-| Rules | default | No model. Also the automatic fallback when a model fails or times out. |
-| Local open model (Ollama) | `AI_PROVIDER=local`, `OLLAMA_MODEL=qwen3:4b` | Runs on the laptop GPU. No key, no data leaves the machine. |
+| Rules | default | No model. Also the automatic fallback when a model fails, times out or hits a rate limit. |
+| Hosted model (Groq) | `AI_PROVIDER=hosted`, `LLM_API_KEY` | Used on the deployed site. `openai/gpt-oss-20b` by default; any OpenAI-compatible API works via `LLM_BASE_URL` / `LLM_MODEL`. Free tier, so limited requests per day. |
+| Local open model (Ollama) | `AI_PROVIDER=local`, `OLLAMA_MODEL=qwen3:4b` | Runs on your own machine. No key, no data leaves it. |
 | Claude | `ANTHROPIC_API_KEY` | Written from the official SDK docs. Not run: I had no API key. |
+
+`GET /api/v1/ai/status` (and the AI assist page) says which reader is active and, for a model, whether it's ready
+and what to fix if not.
 
 **Evaluation:** [`docs/EVAL.md`](docs/EVAL.md) scores every reader on the same 22 notes (plain requests, paraphrases,
 two requests in one note, notes it must refuse, prompt injections). `npm run eval` reruns it.
@@ -219,7 +228,10 @@ These are bash commands (Git Bash on Windows works). In PowerShell, set each var
 | `CORS_ORIGIN` | api | no | `http://localhost:5173` | Allowed frontend origins, comma-separated |
 | `PORT` | api | no | `3000` | API port |
 | `PLANNING_TODAY` | api | no | real date | Pin "today" (`YYYY-MM-DD`) for reproducible demos |
-| `AI_PROVIDER` | api | no | none | `local` = Ollama model; `fallback` = rules even if a model is configured |
+| `AI_PROVIDER` | api | no | none | `hosted` = Groq / OpenAI-compatible API; `local` = Ollama model; `fallback` = rules even if a model is configured |
+| `LLM_API_KEY` | api | for `hosted` | none | API key of the hosted service (Groq: console.groq.com/keys). Never commit it |
+| `LLM_BASE_URL` / `LLM_MODEL` | api | no | `https://api.groq.com/openai/v1` / `openai/gpt-oss-20b` | Any OpenAI-compatible service and model |
+| `LLM_TIMEOUT_MS` / `LLM_REASONING_EFFORT` | api | no | `30000` / `low` for gpt-oss | Hosted request timeout; thinking effort for models that support it |
 | `OLLAMA_MODEL` / `OLLAMA_URL` | api | no | `qwen3:4b` / `http://127.0.0.1:11434` | Local model (after `ollama pull qwen3:4b`) |
 | `OLLAMA_NUM_CTX` / `OLLAMA_TIMEOUT_MS` | api | no | `4096` / `120000` | Local model context window (tokens) and request timeout |
 | `ANTHROPIC_API_KEY` | api | no | none | Use Claude for the AI features |
@@ -262,7 +274,8 @@ The API tests cover:
 - The orders list sorts by risk in memory. That's fine for hundreds of orders; at scale, risk would be stored and sorted in SQL.
 - The rule-based note reader understands short, direct notes only (see the paraphrase rows in `docs/EVAL.md`).
 - The cache lives in one process. With several API servers, the version counter and entries would move to Redis.
-- The deployed demo has no GPU, so it uses the rules reader; the local model runs on a laptop.
+- The deployed demo uses Groq's free tier: limited requests per day. When the limit is reached, the rules answer
+  (and the AI activity log shows why). The local model needs a machine with Ollama.
 
 ## How I built this
 

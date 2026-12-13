@@ -381,6 +381,17 @@ LLM output is **never trusted**: schema-validated, IDs checked against the DB, n
 User text is passed as data, not instructions. Every call is logged in `ai_interactions` (input, prompt version,
 output, latency, decision). **No API key → `FallbackProvider`** (rules/templates), so reviewers can run everything.
 
+### Providers (one interface, `AiProvider`)
+| Provider | `AI_PROVIDER` | Where it's used |
+|---|---|---|
+| `HostedProvider` | `hosted` | Deployed site: Groq `openai/gpt-oss-20b` with strict JSON-schema output (any OpenAI-compatible API via `LLM_BASE_URL`) |
+| `LocalProvider` | `local` | Own machine: Ollama (`qwen3:4b` evaluated best in `docs/EVAL.md`) |
+| `ClaudeProvider` | (Anthropic key set) | Written, not run (no key) |
+| `FallbackProvider` | default / `fallback` | Always available; also answers whenever a model fails, times out or is rate-limited |
+
+Added after the first evaluation round: the server does all date arithmetic (models return day counts), a note may
+produce at most 5 actions, and model output is capped in length. See `docs/EVAL.md`.
+
 ---
 
 ## 11. Frontend
@@ -424,7 +435,7 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
 | D11 | **Dates in UTC days.** Location timezones are not stored or used (next step). | ✅ Decided |
 | D12 | **Cancel needs a reason; cancel from FULFILLING needs a supervisor.** Every cancel requires a reason code (CUSTOMER_REQUEST, STOCK_DAMAGED, ADDRESS_ISSUE, DUPLICATE_ORDER, OTHER) plus a note. Cancelling a FULFILLING order (goods already being packed) is allowed only for SUPERVISOR (D10). The hard allocations are released and the SKU replanned, so other orders can get that stock. | ✅ Decided |
 | D14 | **Returns are supply, refunds are out of scope.** Only SHIPPED orders; never more than shipped (sum of earlier returns, checked inside the locked transaction); the order's `version` must match, so a double submit gets 409. RESTOCK goes through `PlanningService.run()` like a receipt: stock up, `RETURN` movement, replan, so returned units can clear a backorder in the same transaction. SCRAP records the return without stock. Rejected: (a) returns as a plain stock adjustment, which loses the link to the order and the "not more than shipped" rule; (b) refunds, because the system has no prices or payments: billing would act on a "return recorded" event. | ✅ Decided |
-| D13 | **Database for dev and demo.** Plan: local MySQL for development, Aiven for the deployed demo; optional `docker-compose.yml` for reviewers. Owner is setting up local MySQL and `.env`. | 🔵 Under review |
+| D13 | **Hosting.** Local: MySQL (own install or `docker-compose.yml`) + optional Ollama. Deployed: Aiven (MySQL) + Render (API) + Vercel (web) + Groq free tier (AI), all free plans, steps in `docs/DEPLOY.md`. Rejected: hosting on a home or office machine (uptime and security depend on one box) and paying for an API for a demo. Trade-offs accepted: Render's free plan sleeps when idle, and Groq's free tier caps requests per day (the rules answer when it does). | ✅ Decided |
 
 ---
 

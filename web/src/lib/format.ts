@@ -32,10 +32,11 @@ export function todayIso(): string {
 
 const PROVIDER_LABELS: Record<string, string> = {
   CLAUDE: 'Claude',
+  HOSTED: 'Hosted model',
   LOCAL: 'Local model',
   FALLBACK: 'Rules',
 };
-/** Who read the note: Claude, a local open model (Ollama) or the built-in rules. */
+/** Who read the note: Claude, a hosted model (Groq), a local open model (Ollama) or the built-in rules. */
 export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
