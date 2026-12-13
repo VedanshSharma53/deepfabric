@@ -6,39 +6,25 @@ import {
   ParseIntPipe,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
-import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  IsArray,
-  IsInt,
-  IsString,
-  Length,
-  Min,
-} from 'class-validator';
+import { SkipThrottle } from '@nestjs/throttler';
+import { ApiTags } from '@nestjs/swagger';
 import { AuthUser, CurrentUser } from '../common/auth/auth-user';
+import { NoCache } from '../common/read-cache';
+import { AiThrottlerGuard } from './ai-throttler.guard';
+import { ApplyDto, NoteDto } from './ai.dto';
 import { AiService } from './ai.service';
 
-class NoteDto {
-  @IsString()
-  @Length(3, 2000)
-  note!: string;
-}
-
-class ApplyDto {
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(20)
-  @IsInt({ each: true })
-  @Min(1, { each: true })
-  actionIds!: number[];
-}
-
+@ApiTags('ai')
 @Controller('ai')
+@UseGuards(AiThrottlerGuard)
 export class AiController {
   constructor(private readonly ai: AiService) {}
 
   /** Which reader is active: Claude (API key set) or the rules fallback. */
+  @SkipThrottle()
+  @NoCache()
   @Get('status')
   status() {
     return this.ai.status();
@@ -75,6 +61,7 @@ export class AiController {
   }
 
   /** Log of every AI call: input, provider, prompt version, output, decision. */
+  @SkipThrottle()
   @Get('interactions')
   list(@Query('limit') limit?: string) {
     return this.ai.list(limit ? Number(limit) : undefined);

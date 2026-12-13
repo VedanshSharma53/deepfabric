@@ -8,7 +8,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser } from '../common/auth/auth-user';
 import { ClockService } from '../common/clock.service';
-import { toDay } from '../common/dates';
+import { addDays, toDay } from '../common/dates';
 import { InventoryService } from '../inventory/inventory.service';
 import { OrdersService } from '../orders/orders.service';
 import { PlanningService } from '../planning/planning.service';
@@ -24,8 +24,10 @@ import {
 import { AiProvider } from './providers/ai-provider';
 import { ClaudeProvider } from './providers/claude.provider';
 import { FallbackProvider } from './providers/fallback.provider';
+import { LocalProvider } from './providers/local.provider';
 
 const OPEN_ORDER = ['DRAFT', 'CONFIRMED'] as const;
+const MAX_ACTIONS_PER_NOTE = 5;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -38,11 +40,11 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly fallback = new FallbackProvider();
-  /** Claude when an API key is configured (and AI_PROVIDER isn't forced to "fallback"); rules otherwise. */
-  private readonly primary: AiProvider =
-    process.env.ANTHROPIC_API_KEY && process.env.AI_PROVIDER !== 'fallback'
-      ? new ClaudeProvider()
-      : this.fallback;
+  /**
+   * AI_PROVIDER=local → open model through Ollama; an Anthropic key → Claude;
+   * otherwise (or AI_PROVIDER=fallback) → rules. The rules are also the backup for both models.
+   */
+  private readonly primary: AiProvider = pickProvider(this.fallback);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -57,10 +59,8 @@ export class AiService {
   status() {
     return {
       provider: this.primary.name,
-      model:
-        this.primary.name === 'CLAUDE'
-          ? 'claude-opus-5-5'
-          : 'rules (no API key)',
+      model: this.primary.model ?? 'rules',
+      today: this.clock.today(),
     };
   }
 
@@ -72,9 +72,22 @@ export class AiService {
       p.readNote(note, context),
     );
 
+    // Limit the blast radius: one note can't turn into a bulk change, whatever the model says.
+    const tooMany = result.actions.length > MAX_ACTIONS_PER_NOTE;
     const actions: ValidatedAction[] = [];
-    for (const [i, p] of result.actions.entries())
-      actions.push(await this.validate(i + 1, p));
+    for (const [i, p] of result.actions.entries()) {
+      const a = await this.validate(i + 1, p, !tooMany);
+      actions.push(
+        tooMany
+          ? {
+              ...a,
+              valid: false,
+              preview: [],
+              problem: `One note may ask for at most ${MAX_ACTIONS_PER_NOTE} changes; this one asked for ${result.actions.length}. Bulk changes are not allowed.`,
+            }
+          : a,
+      );
+    }
 
     const output = {
       actions,
@@ -213,10 +226,14 @@ export class AiService {
   // validation: the AI's words → checked, resolved, previewed action
   private async validate(
     id: number,
-    p: Proposal,
+    proposal: Proposal,
     withPreview = true,
   ): Promise<ValidatedAction> {
     const today = this.clock.today();
+    // Models are unreliable at date arithmetic, so they return day counts and we add them here.
+    let p = proposal;
+    if (p.date === null && p.daysFromToday !== null)
+      p = { ...p, date: addDays(today, p.daysFromToday) };
     const v: ValidatedAction = {
       id,
       type: p.type,
@@ -250,6 +267,10 @@ export class AiService {
             where: { receiptCode: p.receiptCode.toUpperCase() },
           })
         : null;
+      if (r && p.date === null && p.shiftDays !== null) {
+        p = { ...p, date: addDays(toDay(r.expectedArrivalDate), p.shiftDays) };
+        v.source = p;
+      }
       const description = `${verb} ${p.receiptCode ?? '?'} to ${p.date ?? '?'}`;
       if (!r)
         return fail(
@@ -460,7 +481,7 @@ export class AiService {
   }
 
   // context and facts
-  /** Claude first; if it fails or isn't configured, the rules fallback. The error is kept for the log. */
+  /** The model first; if it fails or none is configured, the rules fallback. The error is kept for the log. */
   private async withFallback<T>(call: (p: AiProvider) => Promise<T>) {
     if (this.primary !== this.fallback) {
       try {
@@ -471,7 +492,9 @@ export class AiService {
         };
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);
-        this.logger.warn(`Claude failed, using rules fallback: ${error}`);
+        this.logger.warn(
+          `${this.primary.name} failed, using rules fallback: ${error}`,
+        );
         return {
           result: await call(this.fallback),
           provider: this.fallback.name,
@@ -562,6 +585,8 @@ export class AiService {
       skuCode: line.sku.skuCode,
       locationCode: null,
       date: null,
+      daysFromToday: null,
+      shiftDays: null,
       priority: null,
       confidence: 1,
       evidence: 'suggested by the planning system',
@@ -697,4 +722,12 @@ export class AiService {
 
 function json(v: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
+}
+
+function pickProvider(fallback: FallbackProvider): AiProvider {
+  const choice = process.env.AI_PROVIDER;
+  if (choice === 'fallback') return fallback;
+  if (choice === 'local') return new LocalProvider();
+  if (process.env.ANTHROPIC_API_KEY) return new ClaudeProvider();
+  return fallback;
 }

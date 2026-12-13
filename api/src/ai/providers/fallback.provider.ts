@@ -113,6 +113,8 @@ function readClause(
     skuCode: null,
     locationCode: null,
     date: null,
+    daysFromToday: null,
+    shiftDays: null,
     priority: null,
     evidence: clause,
   } satisfies Omit<Proposal, 'type' | 'confidence'>;

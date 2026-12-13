@@ -25,7 +25,10 @@ export const ProposalSchema = z.object({
   lineNo: z.number().int().nullable(),
   skuCode: z.string().nullable(),
   locationCode: z.string().nullable(),
-  date: z.string().nullable(), // YYYY-MM-DD
+  date: z.string().nullable(), // YYYY-MM-DD, only when the note names a calendar date
+  // Day counts instead of dates: the server does the date arithmetic, not the model.
+  daysFromToday: z.number().int().nullable(), // "tomorrow" → 1, "in 2 weeks" → 14
+  shiftDays: z.number().int().nullable(), // receipts: "3 days late" → 3, "2 days earlier" → -2
   priority: z.enum(['LOW', 'MED', 'HIGH']).nullable(),
   confidence: z.number(), // 0..1, how sure the reader is that the note asks for this
   evidence: z.string(), // the exact words of the note this came from
@@ -150,6 +153,6 @@ export interface ExceptionFacts {
 }
 
 export const PROMPT_VERSION = {
-  NOTE: 'note-actions-v1',
+  NOTE: 'note-actions-v2',
   SUMMARY: 'exception-summary-v1',
 } as const;

@@ -67,6 +67,7 @@ enum AiFeature {
 enum AiProvider {
   FALLBACK
   CLAUDE
+  LOCAL
 }
 
 enum AiStatus {
