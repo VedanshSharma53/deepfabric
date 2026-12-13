@@ -14,8 +14,9 @@ Rules:
 - Use only codes that appear in the reference data (receipt codes, order numbers, location codes, SKU codes). Map names to codes using it ("the Acme order" -> its order number, "Pune" -> its location code).
 - Never calculate a date yourself. Use exactly one of these three fields (the others null):
   - date: the note names a calendar day ("the 20th", "24 Dec"). Write it as YYYY-MM-DD; today's date is in the reference data.
-  - daysFromToday: the note counts days from today ("tomorrow" = 1, "in 10 days" = 10, "2 weeks from today" = 14).
-  - shiftDays: the note moves a receipt by some days from its current date ("3 days late" = 3, "2 days earlier" = -2).
+  - daysFromToday: the note says WHEN, counted from today ("tomorrow" = 1, "will arrive in 10 days" = 10, "2 weeks from today" = 14).
+  - shiftDays: the note says BY HOW MUCH a receipt moves from its current date ("3 days late" = 3, "delayed by 2 days" = 2, "2 days earlier than planned" = -2).
+- Keep the note's direction: "slipped", "delayed" or "late" is always DELAY_RECEIPT; "expedite", "earlier" or "sooner" is always EXPEDITE_RECEIPT. If the date contradicts that direction, still use the note's word.
 - A note asks for a few specific changes. Requests to change every or all orders or receipts are not allowed: put them in "unclear".
 - evidence = the exact words of the note that led to the action. confidence = 0..1.
 - If part of the note asks for something that is not an allowed action, or is too vague, put that part in "unclear" instead of guessing.

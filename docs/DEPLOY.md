@@ -116,7 +116,7 @@ about a minute while it wakes up; after that it's fast. The README says so for r
 | Render log: `P3009` / migration failed | Run `npx prisma migrate deploy` from your computer against the same URL and read the error |
 | AI chip says "Rules engine" | `AI_PROVIDER` not `hosted` → set it and redeploy |
 | AI notice "API key was rejected" | Wrong `LLM_API_KEY` → create a new key in Groq and update it on Render |
-| AI log shows `api.groq.com 429` | Free-tier limit reached; the rules answered. Wait, or check limits in the Groq console |
+| AI log shows `api.groq.com 429` | Free-tier limit reached (usually tokens per minute: about 3 notes a minute). The API pauses Groq for as long as Groq asks and the rules answer meanwhile. Render's log shows the remaining quota after each call |
 | Orders look "too late" days later | Re-run the seed against Aiven (step 1.4) |
 
 ## Running it on your own machine instead

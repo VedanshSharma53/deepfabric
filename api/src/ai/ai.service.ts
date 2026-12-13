@@ -21,6 +21,8 @@ import {
   Proposal,
   ValidatedAction,
 } from './ai.types';
+import { AnswerCache } from './answer-cache';
+import { EARLIER_WORDS, LATER_WORDS } from './note-words';
 import { AiProvider } from './providers/ai-provider';
 import { ClaudeProvider } from './providers/claude.provider';
 import { FallbackProvider } from './providers/fallback.provider';
@@ -47,6 +49,7 @@ export class AiService {
    * The rules are also the backup for every model.
    */
   private readonly primary: AiProvider = pickProvider(this.fallback);
+  private readonly answers = new AnswerCache();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -63,6 +66,7 @@ export class AiService {
     const base = {
       provider: this.primary.name,
       model: this.primary.model ?? 'rules',
+      promptVersion: PROMPT_VERSION.NOTE,
       today: this.clock.today(),
     };
     if (!this.primary.check)
@@ -74,8 +78,9 @@ export class AiService {
   async proposeFromNote(note: string, user: AuthUser) {
     const context = await this.noteContext();
     const started = Date.now();
-    const { result, provider, error } = await this.withFallback((p) =>
-      p.readNote(note, context),
+    const { result, provider, error, cached } = await this.withFallback(
+      (p) => p.readNote(note, context),
+      AnswerCache.key(PROMPT_VERSION.NOTE, this.primary.model, note, context),
     );
 
     // Limit the blast radius: one note can't turn into a bulk change, whatever the model says.
@@ -99,6 +104,7 @@ export class AiService {
       actions,
       unclear: result.unclear,
       latencyMs: Date.now() - started,
+      cached,
     };
     const interaction = await this.prisma.aiInteraction.create({
       data: {
@@ -118,8 +124,9 @@ export class AiService {
   async summarizeException(exceptionId: number, user: AuthUser) {
     const facts = await this.exceptionFacts(exceptionId);
     const started = Date.now();
-    const { result, provider, error } = await this.withFallback((p) =>
-      p.summarize(facts.facts),
+    const { result, provider, error, cached } = await this.withFallback(
+      (p) => p.summarize(facts.facts),
+      AnswerCache.key(PROMPT_VERSION.SUMMARY, this.primary.model, facts.facts),
     );
 
     // The AI may only point at candidates our code built. Anything else is dropped.
@@ -132,6 +139,7 @@ export class AiService {
       recommended,
       actions: facts.actions,
       latencyMs: Date.now() - started,
+      cached,
     };
     const interaction = await this.prisma.aiInteraction.create({
       data: {
@@ -304,6 +312,20 @@ export class AiService {
         );
       if (p.type === 'EXPEDITE_RECEIPT' && p.date < today)
         return fail(`${p.date} is in the past`, description);
+      // The note's own words decide the direction. A reader that turns "slipped" into an
+      // expedite (or "expedite" into a delay) is wrong, however valid the date looks.
+      const later = LATER_WORDS.exec(p.evidence)?.[0];
+      const earlier = EARLIER_WORDS.exec(p.evidence)?.[0];
+      if (p.type === 'EXPEDITE_RECEIPT' && later && !earlier)
+        return fail(
+          `The note says ${r.receiptCode} is later ("${later}"), but this would bring it earlier`,
+          description,
+        );
+      if (p.type === 'DELAY_RECEIPT' && earlier && !later)
+        return fail(
+          `The note says ${r.receiptCode} comes earlier ("${earlier}"), but this would push it later`,
+          description,
+        );
       const ok = {
         ...v,
         valid: true,
@@ -492,14 +514,31 @@ export class AiService {
   }
 
   // context and facts
-  /** The model first; if it fails or none is configured, the rules fallback. The error is kept for the log. */
-  private async withFallback<T>(call: (p: AiProvider) => Promise<T>) {
+  /**
+   * The model first; if it fails or none is configured, the rules fallback. The error is kept for
+   * the log. A model answer for exactly the same input is reused instead of calling again.
+   */
+  private async withFallback<T>(
+    call: (p: AiProvider) => Promise<T>,
+    cacheKey: string,
+  ) {
     if (this.primary !== this.fallback) {
-      try {
+      const hit = this.answers.get<T>(cacheKey);
+      if (hit !== undefined)
         return {
-          result: await call(this.primary),
+          result: hit,
           provider: this.primary.name,
           error: null as string | null,
+          cached: true,
+        };
+      try {
+        const result = await call(this.primary);
+        this.answers.set(cacheKey, result);
+        return {
+          result,
+          provider: this.primary.name,
+          error: null as string | null,
+          cached: false,
         };
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);
@@ -510,6 +549,7 @@ export class AiService {
           result: await call(this.fallback),
           provider: this.fallback.name,
           error,
+          cached: false,
         };
       }
     }
@@ -517,6 +557,7 @@ export class AiService {
       result: await call(this.fallback),
       provider: this.fallback.name,
       error: null as string | null,
+      cached: false,
     };
   }
 

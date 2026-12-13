@@ -253,6 +253,23 @@ describe('AI: checks on what a model returns', () => {
     });
   });
 
+  it('rejects a proposal that goes the opposite way from the note ("slipped" → expedite)', async () => {
+    await receipt('R-5', 10, '2026-12-15');
+    modelSays([
+      proposal({
+        type: 'EXPEDITE_RECEIPT',
+        receiptCode: 'R-5',
+        date: '2026-12-09',
+        evidence: 'R-5 slipped to tomorrow',
+      }),
+    ]);
+    const res = await as(w, w.planner).post('/ai/note-actions', {
+      note: 'R-5 slipped to tomorrow',
+    });
+    expect(res.body.actions[0]).toMatchObject({ valid: false });
+    expect(res.body.actions[0].problem).toContain('later ("slipped")');
+  });
+
   it('refuses a bulk change: more than 5 actions from one note are all invalid', async () => {
     await receipt('R-8', 10, '2026-12-10');
     modelSays(

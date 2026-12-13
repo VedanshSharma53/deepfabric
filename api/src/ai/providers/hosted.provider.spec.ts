@@ -3,10 +3,15 @@ import { HostedProvider, strictSchema } from './hosted.provider';
 
 const context = {} as NoteContext;
 
-function respond(body: unknown, status = 200) {
+function respond(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+) {
   return jest.spyOn(global, 'fetch').mockResolvedValue({
     ok: status < 400,
     status,
+    headers: new Headers(headers),
     json: async () => body,
     text: async () => JSON.stringify(body),
   } as Response);
@@ -56,6 +61,24 @@ describe('HostedProvider (Groq / OpenAI-compatible)', () => {
     await expect(new HostedProvider().readNote('x', context)).rejects.toThrow(
       'api.groq.com 429',
     );
+  });
+
+  it('after a 429, waits as long as asked without calling again', async () => {
+    const p = new HostedProvider();
+    const fetchMock = respond({ error: 'limit' }, 429, { 'retry-after': '30' });
+    await expect(p.readNote('x', context)).rejects.toThrow('429');
+    await expect(p.readNote('x', context)).rejects.toThrow(
+      'not calling again for 30 s',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('remembers the setup check for a few minutes', async () => {
+    const p = new HostedProvider();
+    const fetchMock = respond({ data: [{ id: 'openai/gpt-oss-20b' }] });
+    await p.check();
+    await p.check();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a reply that is not JSON of our shape', async () => {

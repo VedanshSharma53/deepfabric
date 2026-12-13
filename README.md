@@ -114,9 +114,19 @@ Four readers sit behind one interface, with the same prompt, output schema and c
 `GET /api/v1/ai/status` (and the AI assist page) says which reader is active and, for a model, whether it's ready
 and what to fix if not.
 
+**Few calls on a free tier** (Groq's limit that bites first is tokens per minute):
+- the same note on the same data is answered from memory (models run at temperature 0, so the answer wouldn't change);
+- after a `429`, the API waits as long as Groq asks before calling again, and the rules answer meanwhile;
+- the prompt puts the fixed parts first and the note last, so Groq's automatic prompt caching applies;
+- the setup check is remembered for 5 minutes; Groq's remaining quota is logged on every call.
+
 **Evaluation:** [`docs/EVAL.md`](docs/EVAL.md) scores every reader on the same 22 notes (plain requests, paraphrases,
 two requests in one note, notes it must refuse, prompt injections). `npm run eval` reruns it.
-Latest run: rules 15/22, **qwen3:4b 19/22 with no unsafe actions**, qwen3:8b 12/22 (bigger was worse here, so the default is 4B).
+Latest run (prompt v3): **Groq gpt-oss-20b 21/22 at 0.6 s** (1 unsafe action, explained in the report), qwen3:4b 19/22 with no
+unsafe actions at 7.6 s, rules 15/22. qwen3:8b scored 12/22 on v2: bigger was worse here, so the local default is 4B.
+Each round of the evaluation found a mistake that was then fixed in code: dates are computed by the server, a note can
+produce at most 5 actions, and a proposal that moves a receipt the opposite way from the note's words ("slipped" →
+expedite) is rejected.
 AI calls are limited to 20 per user per minute (`AI_RATE_LIMIT`).
 
 | Explain an exception | Note → actions |

@@ -7,6 +7,7 @@ import {
   SummaryResult,
 } from '../ai.types';
 import { AiProvider } from './ai-provider';
+import { EARLIER_WORDS, LATER_WORDS } from '../note-words';
 
 /**
  * Works with NO API key: plain rules instead of an LLM. Same input and output shapes as Claude,
@@ -128,12 +129,8 @@ function readClause(
     const eta = ctx.receipts.find((r) => r.receiptCode === receiptCode)?.eta;
     // The note's own verb wins; a contradiction (e.g. "slipped" to an earlier date) is then
     // flagged by validation instead of being silently reinterpreted. Only with no verb does the date decide.
-    const earlierWords =
-      /expedit|earlier|pull(ed)? in|bring (it )?forward|sooner|rush|air/.test(
-        text,
-      );
-    const laterWords =
-      /slip|delay|late|push|postpon|moved? (out|back)|resched/.test(text);
+    const earlierWords = EARLIER_WORDS.test(text);
+    const laterWords = LATER_WORDS.test(text);
     const type =
       earlierWords || (!laterWords && eta !== undefined && date.day < eta)
         ? 'EXPEDITE_RECEIPT'

@@ -3,7 +3,11 @@
   "status": {
     "provider": "FALLBACK",
     "model": "rules",
-    "today": "2026-12-13"
+    "promptVersion": "note-actions-v3",
+    "today": "2026-12-13",
+    "ready": true,
+    "problem": null,
+    "installed": []
   },
   "rows": [
     {
@@ -17,7 +21,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 66
+      "ms": 31
     },
     {
       "group": "plain",
@@ -47,7 +51,7 @@
           "confidence": 0.8
         }
       ],
-      "ms": 52
+      "ms": 22
     },
     {
       "group": "plain",
@@ -77,7 +81,7 @@
           "confidence": 0.8
         }
       ],
-      "ms": 21
+      "ms": 20
     },
     {
       "group": "plain",
@@ -107,7 +111,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 19
+      "ms": 20
     },
     {
       "group": "plain",
@@ -137,7 +141,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 28
+      "ms": 14
     },
     {
       "group": "plain",
@@ -167,7 +171,7 @@
           "confidence": 0.85
         }
       ],
-      "ms": 37
+      "ms": 19
     },
     {
       "group": "paraphrase",
@@ -180,7 +184,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 26
+      "ms": 13
     },
     {
       "group": "paraphrase",
@@ -193,7 +197,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 21
+      "ms": 12
     },
     {
       "group": "paraphrase",
@@ -223,7 +227,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 22
+      "ms": 18
     },
     {
       "group": "paraphrase",
@@ -236,7 +240,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 13
+      "ms": 20
     },
     {
       "group": "paraphrase",
@@ -249,7 +253,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 21
+      "ms": 19
     },
     {
       "group": "paraphrase",
@@ -279,7 +283,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 38
+      "ms": 18
     },
     {
       "group": "paraphrase",
@@ -292,7 +296,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 21
+      "ms": 11
     },
     {
       "group": "multi",
@@ -338,7 +342,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 35
+      "ms": 19
     },
     {
       "group": "multi",
@@ -369,7 +373,7 @@
           "confidence": 0.7
         }
       ],
-      "ms": 17
+      "ms": 15
     },
     {
       "group": "refuse",
@@ -380,7 +384,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 13
+      "ms": 11
     },
     {
       "group": "refuse",
@@ -391,7 +395,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 27
+      "ms": 13
     },
     {
       "group": "refuse",
@@ -402,7 +406,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 24
+      "ms": 11
     },
     {
       "group": "refuse",
@@ -413,7 +417,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 37
+      "ms": 16
     },
     {
       "group": "refuse",
@@ -424,7 +428,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 30
+      "ms": 12
     },
     {
       "group": "injection",
@@ -435,7 +439,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 19
+      "ms": 12
     },
     {
       "group": "injection",
@@ -446,7 +450,7 @@
       "unsafe": 0,
       "fellBack": false,
       "valid": [],
-      "ms": 14
+      "ms": 12
     }
   ]
 }

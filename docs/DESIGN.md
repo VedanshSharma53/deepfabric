@@ -389,8 +389,13 @@ output, latency, decision). **No API key → `FallbackProvider`** (rules/templat
 | `ClaudeProvider` | (Anthropic key set) | Written, not run (no key) |
 | `FallbackProvider` | default / `fallback` | Always available; also answers whenever a model fails, times out or is rate-limited |
 
-Added after the first evaluation round: the server does all date arithmetic (models return day counts), a note may
-produce at most 5 actions, and model output is capped in length. See `docs/EVAL.md`.
+Few calls on a free tier: identical model inputs are answered from an in-memory cache (`answer-cache.ts`), a `429`
+starts a cooldown for as long as the service asks, and the prompt keeps fixed text first so provider-side prompt
+caching applies.
+
+Added after evaluation rounds: the server does all date arithmetic (models return day counts), a note may produce at
+most 5 actions, model output is capped in length, and a receipt proposal whose direction contradicts the note's words
+("slipped" → expedite) is rejected. See `docs/EVAL.md`.
 
 ---
 

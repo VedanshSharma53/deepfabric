@@ -43,11 +43,30 @@ export class HostedProvider implements AiProvider {
       ? 'low'
       : undefined);
   private readonly logger = new Logger(HostedProvider.name);
+  /** After a 429, don't call again until the service says so: the rules answer meanwhile. */
+  private coolDownUntil = 0;
+  /** The setup check is remembered briefly, so opening the AI page doesn't call the service each time. */
+  private lastCheck: {
+    at: number;
+    value: Awaited<ReturnType<HostedProvider['check']>>;
+  } | null = null;
   /** Shown in the UI and logs, e.g. "openai/gpt-oss-20b (api.groq.com)". */
   readonly model = `${this.modelId} (${new URL(this.url).host})`;
 
   /** Setup check for GET /ai/status: key accepted and model available, without using a chat request. */
   async check(): Promise<{
+    ready: boolean;
+    problem: string | null;
+    installed: string[];
+  }> {
+    if (this.lastCheck && Date.now() - this.lastCheck.at < 5 * 60_000)
+      return this.lastCheck.value;
+    const value = await this.runCheck();
+    this.lastCheck = { at: Date.now(), value };
+    return value;
+  }
+
+  private async runCheck(): Promise<{
     ready: boolean;
     problem: string | null;
     installed: string[];
@@ -118,6 +137,11 @@ export class HostedProvider implements AiProvider {
     name: string,
   ): Promise<T> {
     if (!this.apiKey) throw new Error('LLM_API_KEY is not set');
+    const waitMs = this.coolDownUntil - Date.now();
+    if (waitMs > 0)
+      throw new Error(
+        `Rate limited by ${new URL(this.url).host}; not calling again for ${Math.ceil(waitMs / 1000)} s`,
+      );
     const res = await fetch(`${this.url}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -142,8 +166,16 @@ export class HostedProvider implements AiProvider {
         ...(this.reasoningEffort && { reasoning_effort: this.reasoningEffort }),
       }),
     });
+    if (res.status === 429) {
+      // Free-tier limit reached. Wait as long as the service asks (default 60 s) before trying again;
+      // until then every request is answered by the rules without spending a call.
+      const retry = Number(res.headers.get('retry-after'));
+      this.coolDownUntil =
+        Date.now() +
+        (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60_000);
+    }
     if (!res.ok) {
-      // 429 = the free tier's limit; the caller falls back to the rules and logs this.
+      // The caller falls back to the rules and logs this message.
       throw new Error(
         `${new URL(this.url).host} ${res.status}: ${(await res.text()).slice(0, 300)}`,
       );
@@ -152,9 +184,13 @@ export class HostedProvider implements AiProvider {
       choices?: { message?: { content?: string } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    // Groq reports what's left of the free quota on every reply; logged to spot limits early.
+    const left = (h: string) =>
+      res.headers.get(`x-ratelimit-remaining-${h}`) ?? '?';
     this.logger.log(
       `${this.modelId}: ${data.usage?.prompt_tokens ?? 0} prompt + ` +
-        `${data.usage?.completion_tokens ?? 0} output tokens`,
+        `${data.usage?.completion_tokens ?? 0} output tokens; ` +
+        `left: ${left('requests')} requests today, ${left('tokens')} tokens this minute`,
     );
     const text = data.choices?.[0]?.message?.content ?? '';
     let json: unknown;

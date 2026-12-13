@@ -153,6 +153,6 @@ export interface ExceptionFacts {
 }
 
 export const PROMPT_VERSION = {
-  NOTE: 'note-actions-v2',
+  NOTE: 'note-actions-v3',
   SUMMARY: 'exception-summary-v1',
 } as const;
