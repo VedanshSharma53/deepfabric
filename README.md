@@ -78,6 +78,9 @@ React (RTK Query) ──HTTP /api/v1──► NestJS: guard → controller → D
 - **Exceptions:**
   - types: late promise, backorder, supply risk, high-priority short, promise slipped (with its cause)
   - lifecycle: OPEN → ACKNOWLEDGED → RESOLVED, where RESOLVED is set by the replan
+- **Returns (D14):** a shipped order's goods can come back. RESTOCK puts them on the shelf through the same
+  lock → change → replan path as a receipt, so a return can clear a backorder at once; SCRAP only records it.
+  Never more than shipped, and a double submit gets 409. Refunds are out of scope (no prices in this system).
 - **Read cache:** GET responses are cached under one data version that goes up after every write, so a write is
   visible on the very next read; the ETag is that version, so unchanged pages get `304`. About 4× more reads per
   second, measured: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) (and why there are no read replicas).
@@ -167,6 +170,7 @@ The API tests cover:
 - cancel and split
 - the AI propose / apply / audit flow and the rate limit
 - the read cache (a write is visible on the next read, 304, auth still checked)
+- returns (restock clears a backorder, scrap adds no stock, never more than shipped, double submit → 409)
 
 ## Screenshots
 

@@ -38,6 +38,7 @@ export async function freshWorld(
   await prisma.planException.deleteMany();
   await prisma.allocation.deleteMany();
   await prisma.inventoryMovement.deleteMany();
+  await prisma.return.deleteMany();
   await prisma.orderLine.deleteMany();
   await prisma.order.updateMany({ data: { parentOrderId: null } });
   await prisma.order.deleteMany();

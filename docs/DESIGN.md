@@ -195,6 +195,19 @@ No duplicate OPEN exceptions: replan holds the SKU lock and checks for an open o
 
 No passwords: this is a stub. Real login (JWT, RBAC, 2FA) would replace only the guard.
 
+### 4.13 `returns`: goods a customer sent back (D14, added 13 Dec)
+| Column | Why it exists |
+|---|---|
+| `return_code` | Unique, `RMA-<order>-<n>`, so the customer and the warehouse use the same reference |
+| `order_id`, `order_line_id` | Which shipped line came back; "returned so far" is the sum per line |
+| `sku_id`, `location_id` | The goods come back to the warehouse they shipped from |
+| `qty` | UNSIGNED; never more than shipped minus earlier returns (checked in the transaction) |
+| `condition` | RESTOCK (back on the shelf, adds a `RETURN` movement and replans) or SCRAP (recorded only) |
+| `reason`, `note` | DAMAGED, WRONG_ITEM, NOT_NEEDED, OTHER, plus what the customer said |
+| `user_id`, `created_at` | Who recorded it, and when |
+
+`inventory_movements` gained the `RETURN` type and a `return_id`, so the ledger points at the return.
+
 ---
 
 ## 5. State machines
@@ -410,11 +423,12 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
 | D10 | **Auth stub with two roles.** No real login. A `users` table (`id`, `name`, `role`: PLANNER \| SUPERVISOR) is seeded with 3–4 people. The UI has a "Acting as" dropdown; every request sends header `X-User-Id`. An `ActorGuard` rejects unknown users and attaches the user to the request; a `RolesGuard` + `@Roles('SUPERVISOR')` decorator protects sensitive endpoints. Audit rows store the user. A real system swaps only the guard for JWT login. | ✅ Decided |
 | D11 | **Dates in UTC days.** Location timezones are not stored or used (next step). | ✅ Decided |
 | D12 | **Cancel needs a reason; cancel from FULFILLING needs a supervisor.** Every cancel requires a reason code (CUSTOMER_REQUEST, STOCK_DAMAGED, ADDRESS_ISSUE, DUPLICATE_ORDER, OTHER) plus a note. Cancelling a FULFILLING order (goods already being packed) is allowed only for SUPERVISOR (D10). The hard allocations are released and the SKU replanned, so other orders can get that stock. | ✅ Decided |
+| D14 | **Returns are supply, refunds are out of scope.** Only SHIPPED orders; never more than shipped (sum of earlier returns, checked inside the locked transaction); the order's `version` must match, so a double submit gets 409. RESTOCK goes through `PlanningService.run()` like a receipt: stock up, `RETURN` movement, replan, so returned units can clear a backorder in the same transaction. SCRAP records the return without stock. Rejected: (a) returns as a plain stock adjustment, which loses the link to the order and the "not more than shipped" rule; (b) refunds, because the system has no prices or payments: billing would act on a "return recorded" event. | ✅ Decided |
 | D13 | **Database for dev and demo.** Plan: local MySQL for development, Aiven for the deployed demo; optional `docker-compose.yml` for reviewers. Owner is setting up local MySQL and `.env`. | 🔵 Under review |
 
 ---
 
 ## 14. Out of scope (README "next steps")
 Order locking / customer tiers · partial receipts · timezone-aware promise dates · transfer orders between
-warehouses · real auth (JWT + roles) · AI shortage insights (feature 4) · AI customer messages (feature 2) ·
+warehouses · refunds (billing system; returns are in, D14) · real auth (JWT + roles) · AI shortage insights (feature 4) · AI customer messages (feature 2) ·
 event-sourcing the whole plan.

@@ -16,6 +16,7 @@ export function setupSwagger(app: INestApplication): void {
     .setVersion('1.0')
     // Tags in business order (Swagger UI lists them in this order).
     .addTag('orders')
+    .addTag('returns')
     .addTag('receipts')
     .addTag('inventory')
     .addTag('exceptions')

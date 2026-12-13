@@ -94,6 +94,14 @@ export const api = createApi({
       query: ({ id, ...body }) => ({ url: `/orders/${id}/split-shipment`, method: 'POST', body }),
       invalidatesTags: [...PLAN],
     }),
+    // A RESTOCK return adds stock and replans, so it refreshes everything a receipt would.
+    createReturn: build.mutation<
+      { returnCode: string },
+      { id: number; version: number; lineId: number; qty: number; condition: string; reason: string; note: string }
+    >({
+      query: ({ id, ...body }) => ({ url: `/orders/${id}/returns`, method: 'POST', body }),
+      invalidatesTags: [...PLAN],
+    }),
     reassignLocation: build.mutation<unknown, { lineId: number; locationId: number; reason: string }>({
       query: ({ lineId, ...body }) => ({ url: `/order-lines/${lineId}/reassign-location`, method: 'POST', body }),
       invalidatesTags: [...PLAN],
@@ -207,6 +215,7 @@ export const {
   useOrderTransitionMutation,
   useCancelOrderMutation,
   useSplitOrderMutation,
+  useCreateReturnMutation,
   useReassignLocationMutation,
   useOverridePromiseMutation,
   useGetInventoryQuery,

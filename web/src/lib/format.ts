@@ -18,6 +18,7 @@ export function label(s: string): string {
 const ACTION_LABELS: Record<string, string> = {
   ORDER_CREATED_CONFIRMED: 'Order created and confirmed',
   ORDER_CREATED_BY_SPLIT: 'Order created by split shipment',
+  ORDER_RETURN: 'Items returned',
 };
 
 export function actionLabel(action: string): string {

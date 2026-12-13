@@ -21,6 +21,7 @@ import { CreateOrderDto } from '../orders/orders.dto';
 import { OrdersService } from '../orders/orders.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceiptsService } from '../receipts/receipts.service';
+import { ReturnsService } from '../returns/returns.service';
 
 async function main() {
   const app = await NestFactory.createApplicationContext(AppModule, {
@@ -31,6 +32,7 @@ async function main() {
   const receipts = app.get(ReceiptsService);
   const orders = app.get(OrdersService);
   const exceptions = app.get(ExceptionsService);
+  const returns = app.get(ReturnsService);
   const today = app.get(ClockService).today();
   const day = (n: number) => addDays(today, n);
 
@@ -40,6 +42,7 @@ async function main() {
   await prisma.planException.deleteMany();
   await prisma.allocation.deleteMany();
   await prisma.inventoryMovement.deleteMany();
+  await prisma.return.deleteMany();
   await prisma.orderLine.deleteMany();
   await prisma.order.updateMany({ data: { parentOrderId: null } });
   await prisma.order.deleteMany();
@@ -183,6 +186,36 @@ async function main() {
     })),
   });
 
+  // An earlier order that already shipped 8 headsets. Stock for it is added and shipped first,
+  // so the rest of the story starts from the same on-hand. Returning it later (demo) clears
+  // SO-2006's headset backorder.
+  await inventory.adjust(
+    {
+      skuId: sku['SKU-1008'],
+      locationId: loc.HYD,
+      delta: 8,
+      reason: 'Stock for SO-1990',
+      version: (
+        await prisma.inventoryBalance.findUniqueOrThrow({
+          where: {
+            skuId_locationId: { skuId: sku['SKU-1008'], locationId: loc.HYD },
+          },
+        })
+      ).version,
+    },
+    planner,
+  );
+  const so1990 = await orders.create(
+    mk('SO-1990', 'Zenith Hotels', 'MED', 0, [['SKU-1008', 8, 'HYD']]),
+    planner,
+  );
+  const packed = await orders.startFulfillment(
+    so1990.id,
+    so1990.version,
+    planner,
+  );
+  await orders.ship(so1990.id, packed.version, planner);
+
   await orders.bulkCreate(
     [
       // Competing for SKU-1001 at HYD: 30 on hand + 40 arriving (R-101)
@@ -289,6 +322,24 @@ async function main() {
       version: await version('SO-2019'),
       reasonCode: 'CUSTOMER_REQUEST',
       note: 'Customer moved to a different vendor',
+    },
+    planner,
+  );
+
+  // 4b. A customer sent back one damaged cable from the shipped order (D14): recorded, not restocked
+  const so2017 = await prisma.order.findUniqueOrThrow({
+    where: { orderNumber: 'SO-2017' },
+    include: { lines: true },
+  });
+  await returns.create(
+    so2017.id,
+    {
+      version: so2017.version,
+      lineId: so2017.lines[0].id,
+      qty: 1,
+      condition: 'SCRAP',
+      reason: 'DAMAGED',
+      note: 'Connector broken in transit',
     },
     planner,
   );

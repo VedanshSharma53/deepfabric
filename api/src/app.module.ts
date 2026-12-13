@@ -15,6 +15,7 @@ import { OrdersModule } from './orders/orders.module';
 import { PlanningModule } from './planning/planning.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ReceiptsModule } from './receipts/receipts.module';
+import { ReturnsModule } from './returns/returns.module';
 import { UsersController } from './users/users.controller';
 
 @Module({
@@ -28,6 +29,7 @@ import { UsersController } from './users/users.controller';
     InventoryModule,
     ReceiptsModule,
     OrdersModule,
+    ReturnsModule,
     ExceptionsModule,
     AiModule,
   ],

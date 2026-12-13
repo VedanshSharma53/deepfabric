@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   errorMessage,
   useCancelOrderMutation,
+  useCreateReturnMutation,
   useGetLocationsQuery,
   useOverridePromiseMutation,
   useReassignLocationMutation,
@@ -190,6 +191,52 @@ export function OverrideModal({ line, onClose }: { line: OrderLine; onClose: () 
       {line.promisedDateOverride && (
         <button type="button" className="btn ghost small" onClick={() => run(null)}>Remove override (needs a reason)</button>
       )}
+    </Modal>
+  );
+}
+
+const RETURN_REASONS = ['DAMAGED', 'WRONG_ITEM', 'NOT_NEEDED', 'OTHER'];
+
+/** D14: record goods a customer sent back. RESTOCK puts them back on the shelf and replans. */
+export function ReturnModal({ order, line, onClose }: { order: OrderDetail; line: OrderLine; onClose: () => void }) {
+  const [create, { isLoading }] = useCreateReturnMutation();
+  const returned = order.returns.filter((r) => r.orderLineId === line.id).reduce((s, r) => s + r.qty, 0);
+  const left = line.qty - returned;
+  const [qty, setQty] = useState(String(left));
+  const [condition, setCondition] = useState<'RESTOCK' | 'SCRAP'>('RESTOCK');
+  const [reason, setReason] = useState(RETURN_REASONS[2]);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    try {
+      await create({ id: order.id, version: order.version, lineId: line.id, qty: Number(qty), condition, reason, note }).unwrap();
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  return (
+    <Modal title={`Return from ${order.orderNumber}, line ${line.lineNo} (${line.sku.skuCode})`} onClose={onClose} onSubmit={submit} submitLabel="Record return" busy={isLoading} error={error}>
+      <p className="muted">
+        Shipped {line.qty}, already returned {returned}. Goods come back to the warehouse they shipped from.
+      </p>
+      <Field label="Quantity" hint={`At most ${left}`}>
+        <input type="number" min={1} max={left} value={qty} onChange={(e) => setQty(e.target.value)} />
+      </Field>
+      <Field label="Condition" hint={condition === 'RESTOCK' ? 'Back on the shelf: the plan uses it straight away' : 'Recorded only: not sellable, no stock added'}>
+        <select value={condition} onChange={(e) => setCondition(e.target.value as 'RESTOCK' | 'SCRAP')}>
+          <option value="RESTOCK">Restock</option>
+          <option value="SCRAP">Scrap</option>
+        </select>
+      </Field>
+      <Field label="Reason">
+        <select value={reason} onChange={(e) => setReason(e.target.value)}>
+          {RETURN_REASONS.map((r) => <option key={r} value={r}>{label(r)}</option>)}
+        </select>
+      </Field>
+      <Field label="Note" hint="Required: what did the customer say?">
+        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
+      </Field>
     </Modal>
   );
 }

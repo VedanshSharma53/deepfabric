@@ -170,6 +170,15 @@ export class OrdersService {
       include: {
         parent: { select: { id: true, orderNumber: true } },
         children: { select: { id: true, orderNumber: true, status: true } },
+        returns: {
+          orderBy: { id: 'asc' },
+          include: {
+            orderLine: { select: { lineNo: true } },
+            sku: { select: { skuCode: true } },
+            location: { select: { code: true } },
+            user: { select: { name: true } },
+          },
+        },
         lines: {
           orderBy: { lineNo: 'asc' },
           include: {

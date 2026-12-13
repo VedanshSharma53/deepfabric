@@ -98,7 +98,24 @@ export interface OrderDetail {
   parent: { id: number; orderNumber: string } | null;
   children: { id: number; orderNumber: string; status: OrderStatus }[];
   lines: OrderLine[];
+  returns: OrderReturn[];
   audit: AuditEntry[];
+}
+
+/** Goods a customer sent back (D14). RESTOCK went back on the shelf; SCRAP was only recorded. */
+export interface OrderReturn {
+  id: number;
+  returnCode: string;
+  orderLineId: number;
+  qty: number;
+  condition: 'RESTOCK' | 'SCRAP';
+  reason: string;
+  note: string;
+  createdAt: string;
+  orderLine: { lineNo: number };
+  sku: { skuCode: string };
+  location: { code: string };
+  user: { name: string };
 }
 
 export interface InventoryRow {

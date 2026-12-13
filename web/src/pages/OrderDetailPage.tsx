@@ -6,7 +6,7 @@ import { useCurrentUser } from '../app/useCurrentUser';
 import { ExceptionChip, PriorityBadge, StatusBadge } from '../components/Badges';
 import { ExplainException } from '../components/ExplainException';
 import { ErrorNotice, Loading } from '../components/Notice';
-import { CancelOrderModal, EditOrderModal, OverrideModal, ReassignModal, SplitModal } from '../components/OrderModals';
+import { CancelOrderModal, EditOrderModal, OverrideModal, ReassignModal, ReturnModal, SplitModal } from '../components/OrderModals';
 import { actionLabel, day, label, when } from '../lib/format';
 
 type Dialog =
@@ -15,6 +15,7 @@ type Dialog =
   | { kind: 'edit' }
   | { kind: 'reassign'; line: OrderLine }
   | { kind: 'override'; line: OrderLine }
+  | { kind: 'return'; line: OrderLine }
   | null;
 
 export function OrderDetailPage() {
@@ -130,12 +131,39 @@ export function OrderDetailPage() {
                       <button className="btn ghost small" onClick={() => setDialog({ kind: 'override', line: l })}>Override</button>
                     </>
                   )}
+                  {order.status === 'SHIPPED' && returnedQty(order, l.id) < l.qty && (
+                    <button className="btn ghost small" onClick={() => setDialog({ kind: 'return', line: l })}>Return</button>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {order.returns.length > 0 && (
+        <div className="panel">
+          <h2>Returns</h2>
+          <table>
+            <thead>
+              <tr><th>Return</th><th>Line</th><th className="num">Qty</th><th>Condition</th><th>Reason</th><th>Back to</th><th>By</th></tr>
+            </thead>
+            <tbody>
+              {order.returns.map((r) => (
+                <tr key={r.id}>
+                  <td className="nowrap"><strong>{r.returnCode}</strong><div className="muted small">{when(r.createdAt)}</div></td>
+                  <td>{r.orderLine.lineNo} · {r.sku.skuCode}</td>
+                  <td className="num">{r.qty}</td>
+                  <td>{r.condition === 'RESTOCK' ? 'Restocked' : 'Scrapped'}</td>
+                  <td className="small">{label(r.reason)}: {r.note}</td>
+                  <td>{r.condition === 'RESTOCK' ? r.location.code : '—'}</td>
+                  <td className="small">{r.user.name}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="two-col">
         <div className="panel">
@@ -164,6 +192,7 @@ export function OrderDetailPage() {
       {dialog?.kind === 'edit' && <EditOrderModal order={order} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'reassign' && <ReassignModal line={dialog.line} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'override' && <OverrideModal line={dialog.line} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'return' && <ReturnModal order={order} line={dialog.line} onClose={() => setDialog(null)} />}
     </>
   );
 }
@@ -239,4 +268,8 @@ function Timelines({ order }: { order: OrderDetail }) {
       </table>
     </div>
   );
+}
+
+function returnedQty(order: OrderDetail, lineId: number): number {
+  return order.returns.filter((r) => r.orderLineId === lineId).reduce((sum, r) => sum + r.qty, 0);
 }

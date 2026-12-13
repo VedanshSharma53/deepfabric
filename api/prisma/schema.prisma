@@ -22,6 +22,7 @@ enum MovementType {
   ADJUSTMENT
   RECEIPT
   SHIPMENT
+  RETURN
 }
 
 enum ReceiptStatus {
@@ -29,6 +30,19 @@ enum ReceiptStatus {
   IN_TRANSIT
   RECEIVED
   CANCELED
+}
+
+/// RESTOCK = back on the shelf (counts as stock again); SCRAP = recorded, but not sellable.
+enum ReturnCondition {
+  RESTOCK
+  SCRAP
+}
+
+enum ReturnReason {
+  DAMAGED
+  WRONG_ITEM
+  NOT_NEEDED
+  OTHER
 }
 
 enum Priority {
@@ -85,6 +99,7 @@ model User {
   role Role
 
   movements      InventoryMovement[]
+  returns        Return[]
   auditEntries   AuditLog[]
   aiInteractions AiInteraction[]
 
@@ -105,6 +120,7 @@ model Sku {
   receipts    Receipt[]
   orderLines  OrderLine[]
   allocations Allocation[]
+  returns     Return[]
 
   @@map("skus")
 }
@@ -120,6 +136,7 @@ model Location {
   preferredLines OrderLine[]         @relation("PreferredLocation")
   plannedLines   OrderLine[]         @relation("PlannedLocation")
   allocations    Allocation[]
+  returns        Return[]
 
   @@map("locations")
 }
@@ -151,6 +168,7 @@ model InventoryMovement {
   reason     String       @db.VarChar(500)
   receiptId  Int?         @map("receipt_id")
   orderId    Int?         @map("order_id")
+  returnId   Int?         @map("return_id")
   userId     Int          @map("user_id")
   createdAt  DateTime     @default(now()) @map("created_at") @db.DateTime(3)
 
@@ -158,6 +176,7 @@ model InventoryMovement {
   location Location @relation(fields: [locationId], references: [id])
   receipt  Receipt? @relation(fields: [receiptId], references: [id])
   order    Order?   @relation(fields: [orderId], references: [id])
+  return   Return?  @relation(fields: [returnId], references: [id])
   user     User     @relation(fields: [userId], references: [id])
 
   @@index([skuId, createdAt]) // SKU timeline, newest/oldest first
@@ -201,6 +220,7 @@ model Order {
   children  Order[]             @relation("OrderSplits")
   lines     OrderLine[]
   movements InventoryMovement[]
+  returns   Return[]
 
   @@index([status])
   @@index([createdAt]) // "oldest first" sort
@@ -231,6 +251,7 @@ model OrderLine {
   plannedLocation   Location?       @relation("PlannedLocation", fields: [plannedLocationId], references: [id])
   allocations       Allocation[]
   exceptions        PlanException[]
+  returns           Return[]
 
   @@unique([orderId, lineNo])
   @@index([skuId])
@@ -256,6 +277,33 @@ model Allocation {
   @@index([orderLineId])
   @@index([receiptId])
   @@map("allocations")
+}
+
+/// Goods a customer sent back from a shipped order (D14). RESTOCK adds a RETURN movement
+/// and replans the SKU, so returned stock can fill backorders. Money (refunds) is out of scope.
+model Return {
+  id          Int             @id @default(autoincrement())
+  returnCode  String          @unique @map("return_code") @db.VarChar(60)
+  orderId     Int             @map("order_id")
+  orderLineId Int             @map("order_line_id")
+  skuId       Int             @map("sku_id")
+  locationId  Int             @map("location_id")
+  qty         Int             @db.UnsignedInt
+  condition   ReturnCondition
+  reason      ReturnReason
+  note        String          @db.VarChar(500)
+  userId      Int             @map("user_id")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+
+  order     Order               @relation(fields: [orderId], references: [id])
+  orderLine OrderLine           @relation(fields: [orderLineId], references: [id])
+  sku       Sku                 @relation(fields: [skuId], references: [id])
+  location  Location            @relation(fields: [locationId], references: [id])
+  user      User                @relation(fields: [userId], references: [id])
+  movements InventoryMovement[]
+
+  @@index([orderLineId]) // "how many of this line were already returned"
+  @@map("returns")
 }
 
 // ─── History & monitoring ───

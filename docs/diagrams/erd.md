@@ -26,6 +26,10 @@ erDiagram
     users ||--o{ audit_log : "user_id"
     ai_interactions |o--o{ audit_log : "ai_interaction_id"
     users ||--o{ ai_interactions : "user_id"
+    orders ||--o{ returns : "order_id"
+    order_lines ||--o{ returns : "order_line_id"
+    returns |o--o{ inventory_movements : "return_id"
+    users ||--o{ returns : "user_id"
     users {
         int id PK
         varchar name
@@ -58,6 +62,7 @@ erDiagram
         varchar reason
         int receipt_id FK
         int order_id FK
+        int return_id FK
         int user_id FK
         datetime created_at
     }
@@ -137,6 +142,20 @@ erDiagram
         json output
         enum status
         text error
+        datetime created_at
+    }
+    returns {
+        int id PK
+        varchar return_code UK
+        int order_id FK
+        int order_line_id FK
+        int sku_id FK
+        int location_id FK
+        int qty
+        enum condition
+        enum reason
+        varchar note
+        int user_id FK
         datetime created_at
     }
 ```

@@ -216,7 +216,7 @@ export class InventoryService {
       ...movements.map((m) => ({
         date: toDay(m.createdAt),
         at: m.createdAt.toISOString(),
-        kind: m.type, // ADJUSTMENT | RECEIPT | SHIPMENT
+        kind: m.type, // ADJUSTMENT | RECEIPT | SHIPMENT | RETURN
         side: 'SUPPLY' as const,
         qty: m.delta,
         location: m.location.code,
