@@ -2,6 +2,7 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type { RootState } from '../app/store';
 import type {
   AiApplyResult,
+  AiProviderName,
   AiInteraction,
   AiProposal,
   AiSummary,
@@ -155,7 +156,7 @@ export const api = createApi({
     }),
 
     // AI: proposals change nothing, so they invalidate nothing. Only "apply" does.
-    getAiStatus: build.query<{ provider: 'CLAUDE' | 'FALLBACK'; model: string }, void>({
+    getAiStatus: build.query<{ provider: AiProviderName; model: string }, void>({
       query: () => '/ai/status',
     }),
     proposeFromNote: build.mutation<AiProposal, string>({

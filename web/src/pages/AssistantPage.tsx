@@ -8,7 +8,7 @@ import {
 } from '../api/api';
 import type { AiProposal } from '../api/types';
 import { AiActions } from '../components/AiActions';
-import { label, when } from '../lib/format';
+import { label, providerLabel, when } from '../lib/format';
 
 const EXAMPLES = [
   'Supplier says R-101 slipped to the 22nd. Move SO-2003 to BLR.',
@@ -49,8 +49,8 @@ export function AssistantPage() {
       <div className="page-head">
         <h1>AI assist</h1>
         {status && (
-          <span className="chip" title="Without an API key the built-in rules read the note">
-            {status.provider === 'CLAUDE' ? `Claude · ${status.model}` : 'Rules engine (no API key)'}
+          <span className="chip" title="Which reader is active. If a model fails, the built-in rules take over.">
+            {status.provider === 'FALLBACK' ? 'Rules engine' : `${providerLabel(status.provider)} · ${status.model}`}
           </span>
         )}
       </div>
@@ -149,7 +149,7 @@ function AiLog() {
                 <td className="nowrap">{label(i.feature)}</td>
                 <td className="small">{i.input.note ?? `Exception #${i.input.exceptionId}`}</td>
                 <td className="small nowrap">
-                  {i.provider === 'CLAUDE' ? 'Claude' : 'Rules'} · {i.promptVersion}
+                  {providerLabel(i.provider)} · {i.promptVersion}
                   {i.error && <div className="error">fell back: {i.error.slice(0, 60)}</div>}
                 </td>
                 <td>

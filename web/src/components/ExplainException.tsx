@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage, useSummarizeExceptionMutation } from '../api/api';
 import type { AiSummary } from '../api/types';
+import { providerLabel } from '../lib/format';
 import { AiActions } from './AiActions';
 
 /**
@@ -63,7 +64,7 @@ export function ExplainException({ exceptionId, title, onClose }: { exceptionId:
                 </p>
               )}
               <p className="muted small">
-                Written by {data.provider === 'CLAUDE' ? 'Claude' : 'the rules engine'} from live plan data. Previews come from
+                Written by {data.provider === 'FALLBACK' ? 'the rules engine' : providerLabel(data.provider)} from live plan data. Previews come from
                 the planning engine.
               </p>
             </>

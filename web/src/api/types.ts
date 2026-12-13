@@ -1,6 +1,7 @@
 // Shapes of what the API returns. Dates arrive as ISO strings ("2026-12-15T00:00:00.000Z").
 
 export type Role = 'PLANNER' | 'SUPERVISOR';
+export type AiProviderName = 'CLAUDE' | 'LOCAL' | 'FALLBACK';
 export type Priority = 'LOW' | 'MED' | 'HIGH';
 export type OrderStatus = 'DRAFT' | 'CONFIRMED' | 'FULFILLING' | 'SHIPPED' | 'CANCELED';
 export type ReceiptStatus = 'PLANNED' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELED';
@@ -196,14 +197,14 @@ export interface AiAction {
 
 export interface AiProposal {
   interactionId: number;
-  provider: 'CLAUDE' | 'FALLBACK';
+  provider: AiProviderName;
   actions: AiAction[];
   unclear: string[];
 }
 
 export interface AiSummary {
   interactionId: number;
-  provider: 'CLAUDE' | 'FALLBACK';
+  provider: AiProviderName;
   whatHappened: string;
   currentPlan: string;
   recommended: { candidateId: number; why: string }[];
@@ -218,7 +219,7 @@ export interface AiApplyResult {
 export interface AiInteraction {
   id: number;
   feature: 'NOTE_TO_ACTIONS' | 'EXCEPTION_SUMMARY';
-  provider: 'CLAUDE' | 'FALLBACK';
+  provider: AiProviderName;
   status: string;
   promptVersion: string;
   input: { note?: string; exceptionId?: number };

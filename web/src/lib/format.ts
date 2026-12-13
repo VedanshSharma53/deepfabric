@@ -14,7 +14,27 @@ export function label(s: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+/** Audit action codes whose generic label reads badly. */
+const ACTION_LABELS: Record<string, string> = {
+  ORDER_CREATED_CONFIRMED: 'Order created and confirmed',
+  ORDER_CREATED_BY_SPLIT: 'Order created by split shipment',
+};
+
+export function actionLabel(action: string): string {
+  return ACTION_LABELS[action] ?? label(action);
+}
+
 /** Today as YYYY-MM-DD (for default form values). */
 export function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  CLAUDE: 'Claude',
+  LOCAL: 'Local model',
+  FALLBACK: 'Rules',
+};
+/** Who read the note: Claude, a local open model (Ollama) or the built-in rules. */
+export function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
 }

@@ -7,7 +7,7 @@ import { ExceptionChip, PriorityBadge, StatusBadge } from '../components/Badges'
 import { ExplainException } from '../components/ExplainException';
 import { ErrorNotice, Loading } from '../components/Notice';
 import { CancelOrderModal, EditOrderModal, OverrideModal, ReassignModal, SplitModal } from '../components/OrderModals';
-import { day, label, when } from '../lib/format';
+import { actionLabel, day, label, when } from '../lib/format';
 
 type Dialog =
   | { kind: 'cancel' }
@@ -148,7 +148,7 @@ export function OrderDetailPage() {
             <ul className="history">
               {order.audit.map((a) => (
                 <li key={a.id}>
-                  <div><strong>{label(a.action)}</strong> <span className="muted">by {a.user.name} · {when(a.createdAt)}</span></div>
+                  <div><strong>{actionLabel(a.action)}</strong> <span className="muted">by {a.user.name} · {when(a.createdAt)}</span></div>
                   {a.reason && <div className="small">“{a.reason}”</div>}
                 </li>
               ))}
