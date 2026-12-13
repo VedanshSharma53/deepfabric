@@ -1,0 +1,22 @@
+# Local MySQL for development and tests: `docker compose up -d`
+# Port 3307 on the host, so it does not clash with a MySQL already installed on 3306.
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: control-tower-mysql
+    environment:
+      # Local development only. Override with MYSQL_ROOT_PASSWORD in your shell if you like.
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-devpassword}
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-devpassword}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mysql-data:
