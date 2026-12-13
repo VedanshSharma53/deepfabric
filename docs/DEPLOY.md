@@ -79,7 +79,20 @@ Skip this step to deploy with the rules only (leave `AI_PROVIDER` unset in step 
    `"ready": true` means the key works. If not, `problem` says what to fix.
 
 **Free-plan note:** the service sleeps after about 15 minutes without traffic. The first request after that takes
-about a minute while it wakes up; after that it's fast. The README says so for reviewers.
+about a minute while it wakes up; after that it's fast.
+
+**Keeping it awake during the review window:** a free scheduler (cron-job.org) calls the health check every
+10 minutes, so the API never reaches the 15-minute sleep.
+
+1. Sign up at cron-job.org → **Create cronjob**.
+2. URL: `https://<your-service>.onrender.com/api/v1/health`. Schedule: **every 10 minutes**. Save.
+3. Its history should show `200` every 10 minutes.
+
+- The health check also queries the database, so the same ping keeps the Aiven connection warm.
+- One always-on service uses about 744 of Render's 750 free hours a month, so keep only this one free service on the account.
+- Render may still restart the service now and then (deploys, maintenance), and it discourages pinging free services
+  to keep them awake. Use the ping only while reviewers are looking, then turn the job off. For a permanent always-on
+  API, use a paid instance instead.
 
 ## 4. Web app: Vercel
 
