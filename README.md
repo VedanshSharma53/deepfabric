@@ -134,6 +134,83 @@ npm install
 npm run dev                   # http://localhost:5173
 ```
 
+### Use a local LLM for the AI features (optional)
+
+Without this, the AI features use the built-in rules, and everything else works the same.
+With it, an open model runs on your own machine: no API key, no cost, and no data leaves your computer.
+
+**1. Install Ollama** from https://ollama.com/download (Windows, macOS or Linux). It starts in the background.
+
+**2. Download a model.** The one we tested and recommend:
+
+```bash
+ollama pull qwen3:4b      # about 2.5 GB; fast with a GPU that has 4 GB+ of memory, slower on CPU only
+```
+
+Any other Ollama model works the same way, but check it with the evaluation below: in our run, `qwen3:8b` scored
+lower than `qwen3:4b` (see `docs/EVAL.md`).
+
+**3. Find the exact model name.** List what is installed:
+
+```bash
+ollama list
+```
+
+```
+NAME           ID              SIZE      MODIFIED
+qwen3:4b       359d7dd4bcda    2.5 GB    2 hours ago
+llama3.2:3b    a80c4f17acd5    2.0 GB    3 months ago
+```
+
+Use the value in the **NAME** column exactly, including the part after the colon (`qwen3:4b`, not `qwen3`).
+A name without a tag means `:latest`.
+
+**4. Point the API at it.** In `api/.env`:
+
+```bash
+AI_PROVIDER=local
+OLLAMA_MODEL=qwen3:4b
+# OLLAMA_URL=http://127.0.0.1:11434   # only if Ollama runs on another machine
+```
+
+Restart the API (`npm run start:dev`).
+
+**5. Check it.** Open http://localhost:3000/api/v1/ai/status (or the **AI assist** page):
+
+```json
+{ "provider": "LOCAL", "model": "qwen3:4b", "ready": true, "problem": null, "installed": ["qwen3:4b", "llama3.2:3b"] }
+```
+
+If `ready` is `false`, `problem` says what to do, for example
+`Model "qwen3" is not installed. Run: ollama pull qwen3` or `Ollama is not reachable … Start the Ollama app`.
+The AI assist page shows the same message. Until it's fixed, the rules answer, so nothing breaks.
+
+**6. Try it.** On the AI assist page, the chip shows **Local model · qwen3:4b**. The first request loads the model
+(about 20 seconds); after that, a note takes a few seconds with a GPU.
+
+**7. Measure your model (optional).** The evaluation runs the same 22 notes against any reader, on its own database
+so your demo data is untouched:
+
+```bash
+cd api
+node scripts/with-db.js control_tower_eval npx prisma migrate deploy
+node scripts/with-db.js control_tower_eval npm run seed
+# in a second terminal: an API on port 3012 using that database and your model
+PORT=3012 AI_PROVIDER=local OLLAMA_MODEL=qwen3:4b AI_RATE_LIMIT=1000 node scripts/with-db.js control_tower_eval npm run start
+# back in the first terminal
+EVAL_TARGETS="my-model=http://127.0.0.1:3012" npm run eval   # writes docs/EVAL.md
+```
+
+These are bash commands (Git Bash on Windows works). In PowerShell, set each variable first, e.g.
+`$env:PORT=3012; $env:AI_PROVIDER="local"; …` and then run the command without the prefix.
+
+| Problem | Fix |
+|---|---|
+| `ready: false`, "not reachable" | Start the Ollama app, or run `ollama serve` |
+| `ready: false`, "not installed" | `ollama pull <name>`, or set `OLLAMA_MODEL` to a name from `ollama list` |
+| Very slow answers | The model doesn't fit in GPU memory: use a smaller model, or lower `OLLAMA_NUM_CTX` (default 4096) |
+| Answers come from the rules | See the error column in the AI activity log (bottom of AI assist), e.g. a timeout (`OLLAMA_TIMEOUT_MS`, default 120000) |
+
 ### Environment variables
 
 | Variable | App | Required | Default | Purpose |
@@ -144,6 +221,7 @@ npm run dev                   # http://localhost:5173
 | `PLANNING_TODAY` | api | no | real date | Pin "today" (`YYYY-MM-DD`) for reproducible demos |
 | `AI_PROVIDER` | api | no | none | `local` = Ollama model; `fallback` = rules even if a model is configured |
 | `OLLAMA_MODEL` / `OLLAMA_URL` | api | no | `qwen3:4b` / `http://127.0.0.1:11434` | Local model (after `ollama pull qwen3:4b`) |
+| `OLLAMA_NUM_CTX` / `OLLAMA_TIMEOUT_MS` | api | no | `4096` / `120000` | Local model context window (tokens) and request timeout |
 | `ANTHROPIC_API_KEY` | api | no | none | Use Claude for the AI features |
 | `AI_RATE_LIMIT` | api | no | `20` | AI calls per user per minute |
 | `READ_CACHE` | api | no | on | `off` disables the GET cache (to compare speed) |

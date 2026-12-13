@@ -31,6 +31,43 @@ export class LocalProvider implements AiProvider {
   private readonly numCtx = Number(process.env.OLLAMA_NUM_CTX ?? 4096);
   private readonly logger = new Logger(LocalProvider.name);
 
+  /**
+   * Setup check for GET /ai/status: is Ollama running, and is the configured model installed?
+   * Gives the exact fix, so someone setting this up doesn't have to read logs.
+   */
+  async check(): Promise<{
+    ready: boolean;
+    problem: string | null;
+    installed: string[];
+  }> {
+    let installed: string[];
+    try {
+      const res = await fetch(`${this.url}/api/tags`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      const data = (await res.json()) as { models?: { name: string }[] };
+      installed = (data.models ?? []).map((m) => m.name);
+    } catch {
+      return {
+        ready: false,
+        problem: `Ollama is not reachable at ${this.url}. Start the Ollama app (or run: ollama serve).`,
+        installed: [],
+      };
+    }
+    // "qwen3" without a tag means "qwen3:latest" to Ollama.
+    const wanted = this.model.includes(':')
+      ? this.model
+      : `${this.model}:latest`;
+    const ready = installed.includes(wanted);
+    return {
+      ready,
+      problem: ready
+        ? null
+        : `Model "${this.model}" is not installed. Run: ollama pull ${this.model} (or set OLLAMA_MODEL to one of the installed models).`,
+      installed,
+    };
+  }
+
   async readNote(note: string, context: NoteContext): Promise<NoteResult> {
     const user =
       `<reference_data>\n${JSON.stringify(context)}\n</reference_data>\n\n` +

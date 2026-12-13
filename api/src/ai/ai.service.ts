@@ -56,12 +56,16 @@ export class AiService {
     private readonly clock: ClockService,
   ) {}
 
-  status() {
-    return {
+  /** Which reader is active, and for a local model whether it's ready (and if not, how to fix it). */
+  async status() {
+    const base = {
       provider: this.primary.name,
       model: this.primary.model ?? 'rules',
       today: this.clock.today(),
     };
+    if (!(this.primary instanceof LocalProvider))
+      return { ...base, ready: true, problem: null, installed: [] };
+    return { ...base, ...(await this.primary.check()) };
   }
 
   // Feature A: planner note → proposed actions

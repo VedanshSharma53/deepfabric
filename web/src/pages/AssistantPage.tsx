@@ -54,6 +54,12 @@ export function AssistantPage() {
           </span>
         )}
       </div>
+      {status && !status.ready && (
+        <div className="notice error">
+          <strong>The local model isn't ready, so the built-in rules will answer.</strong> {status.problem}
+          {status.installed.length > 0 && <div className="small">Installed models: {status.installed.join(', ')}</div>}
+        </div>
+      )}
 
       <div className="panel">
         <h2>Turn a note into actions</h2>

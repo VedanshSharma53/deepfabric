@@ -52,4 +52,34 @@ describe('LocalProvider (Ollama)', () => {
       'Ollama 500',
     );
   });
+
+  describe('check (setup status)', () => {
+    const tags = (names: string[]) =>
+      jest.spyOn(global, 'fetch').mockResolvedValue({
+        json: async () => ({ models: names.map((name) => ({ name })) }),
+      } as Response);
+
+    it('is ready when the configured model is installed', async () => {
+      tags(['qwen3:4b', 'llama3.2:3b']);
+      expect(await new LocalProvider().check()).toMatchObject({
+        ready: true,
+        problem: null,
+      });
+    });
+
+    it('says which command fixes a missing model', async () => {
+      tags(['llama3.2:3b']);
+      const r = await new LocalProvider().check();
+      expect(r.ready).toBe(false);
+      expect(r.problem).toContain('ollama pull qwen3:4b');
+      expect(r.installed).toEqual(['llama3.2:3b']);
+    });
+
+    it('says so when Ollama is not running', async () => {
+      jest.spyOn(global, 'fetch').mockRejectedValue(new Error('ECONNREFUSED'));
+      const r = await new LocalProvider().check();
+      expect(r).toMatchObject({ ready: false, installed: [] });
+      expect(r.problem).toContain('not reachable');
+    });
+  });
 });

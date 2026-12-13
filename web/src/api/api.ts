@@ -164,7 +164,10 @@ export const api = createApi({
     }),
 
     // AI: proposals change nothing, so they invalidate nothing. Only "apply" does.
-    getAiStatus: build.query<{ provider: AiProviderName; model: string }, void>({
+    getAiStatus: build.query<
+      { provider: AiProviderName; model: string; ready: boolean; problem: string | null; installed: string[] },
+      void
+    >({
       query: () => '/ai/status',
     }),
     proposeFromNote: build.mutation<AiProposal, string>({
