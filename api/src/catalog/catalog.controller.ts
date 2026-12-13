@@ -3,7 +3,9 @@ import { AuthUser, CurrentUser } from '../common/auth/auth-user';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateLocationDto, CreateSkuDto } from './catalog.dto';
+import { ApiTags } from '@nestjs/swagger';
 
+@ApiTags('catalog')
 @Controller()
 export class CatalogController {
   constructor(

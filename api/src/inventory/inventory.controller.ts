@@ -10,7 +10,9 @@ import {
 import { AuthUser, CurrentUser } from '../common/auth/auth-user';
 import { AdjustInventoryDto } from './inventory.dto';
 import { InventoryService } from './inventory.service';
+import { ApiTags } from '@nestjs/swagger';
 
+@ApiTags('inventory')
 @Controller()
 export class InventoryController {
   constructor(private readonly inventory: InventoryService) {}

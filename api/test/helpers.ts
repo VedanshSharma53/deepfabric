@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
+import { ReadCache } from '../src/common/read-cache';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 export interface World {
@@ -45,6 +46,8 @@ export async function freshWorld(
   await prisma.sku.deleteMany();
   await prisma.location.deleteMany();
   await prisma.user.deleteMany();
+  // The rows above were deleted behind the API's back: drop its cached reads.
+  app.get(ReadCache).bump();
 
   const planner = (
     await prisma.user.create({

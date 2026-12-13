@@ -8,16 +8,12 @@ import {
   Query,
 } from '@nestjs/common';
 import { ExceptionType, Priority } from '@prisma/client';
-import { IsString, Length } from 'class-validator';
+import { ApiTags } from '@nestjs/swagger';
 import { AuthUser, CurrentUser } from '../common/auth/auth-user';
+import { AcknowledgeDto } from './exceptions.dto';
 import { ExceptionsService } from './exceptions.service';
 
-class AcknowledgeDto {
-  @IsString()
-  @Length(3, 500)
-  note!: string;
-}
-
+@ApiTags('exceptions')
 @Controller('exceptions')
 export class ExceptionsController {
   constructor(private readonly exceptions: ExceptionsService) {}

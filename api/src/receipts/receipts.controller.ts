@@ -17,7 +17,9 @@ import {
   UpdateReceiptDto,
 } from './receipts.dto';
 import { ReceiptsService } from './receipts.service';
+import { ApiTags } from '@nestjs/swagger';
 
+@ApiTags('receipts')
 @Controller('receipts')
 export class ReceiptsController {
   constructor(private readonly receipts: ReceiptsService) {}
