@@ -1,12 +1,59 @@
 # Order Promising & Inventory Control Tower
 
+[![CI](https://github.com/VedanshSharma53/deepfabric/actions/workflows/ci.yml/badge.svg)](https://github.com/VedanshSharma53/deepfabric/actions/workflows/ci.yml)
+
 A planning tool for a small distribution business. Stock sits in warehouses, more is inbound, and customers place orders.
 For every order line the system decides **where** it ships from, **how much** is covered, **how much is short**, and
 **when** it can ship, with a reason. Lines in trouble go to an exceptions queue. Every change is audited.
 
-- **Backend:** NestJS 10, Prisma 6, MySQL 8
-- **Frontend:** React 18, TypeScript, Redux Toolkit + RTK Query, Vite
-- **Design and decisions:** [`docs/DESIGN.md`](docs/DESIGN.md) · ERD: [`docs/diagrams/erd.md`](docs/diagrams/erd.md)
+**Stack:** NestJS 10 · Prisma 6 · MySQL 8 · React 18 · TypeScript · Redux Toolkit + RTK Query · Vite
+
+![Orders sorted by risk](docs/screenshots/orders.jpg)
+
+## Start here
+
+| If you have… | Read |
+|---|---|
+| 2 minutes | The tour below |
+| 10 minutes | [Where to look](#where-to-look), then [`docs/DESIGN.md`](docs/DESIGN.md) §6 (engine), §8 (concurrency) and §13 (decisions) |
+| The app running | API docs at `http://localhost:3000/api/docs` (Swagger, with "try it out") |
+
+### 2-minute tour
+
+Pick a user in **Acting as** (top right): Asha and Vikram are planners, Meera is the supervisor.
+
+1. **Orders** are sorted by risk. SO-2004 is first: a HIGH order whose inbound monitors (R-102) are delayed.
+2. **Open SO-2004.** You'll see:
+   - where each unit is reserved from: 6 on the shelf at BLR, 2 from inbound R-102
+   - why the promise is late
+   - its exceptions and history
+   - the SKU timeline
+
+   **Start fulfillment** is refused because 2 units are still inbound. **Split shipment** is the way out.
+3. **Exceptions:** on SO-2004's "Promise slipped", click **Explain**. It suggests expediting R-102, and the engine preview
+   shows SO-2004 and SO-2005 getting their dates back. Apply it, and the exceptions resolve on the replan.
+4. **AI assist:** click the first example note, then **Suggest actions**. Each suggestion is checked against the database
+   and previewed before you apply it.
+5. **Supply:** receive R-105 (overdue). Stock goes up once, even on a double click, and the dependent exceptions close.
+   As Asha, try to cancel SO-2018 (being packed). It's refused, but Meera can do it.
+
+## Where to look
+
+| File | What it shows |
+|---|---|
+| [`api/src/planning/engine/engine.ts`](api/src/planning/engine/engine.ts) | The allocation engine: a pure function, same input → same output |
+| [`api/src/planning/planning.service.ts`](api/src/planning/planning.service.ts) | `run()`: lock the SKU rows, apply the change, replan, sync exceptions, in one transaction |
+| [`api/src/receipts/receipts.service.ts`](api/src/receipts/receipts.service.ts) | `receive()`: the idempotent receive |
+| [`api/src/orders/orders.service.ts`](api/src/orders/orders.service.ts) | Order state machine, split shipment, cancel rules |
+| [`api/src/ai/ai.service.ts`](api/src/ai/ai.service.ts) | AI: propose → validate → preview → apply through the normal services |
+| [`api/src/ai/providers/local.provider.ts`](api/src/ai/providers/local.provider.ts) | Local open model through Ollama, output forced into the same schema as Claude's |
+| [`api/scripts/eval.js`](api/scripts/eval.js) | The AI evaluation: fixed notes, expected actions, "unsafe action" count |
+| [`api/src/common/read-cache.ts`](api/src/common/read-cache.ts) | The versioned read cache and ETag |
+| [`api/test/control-tower.e2e-spec.ts`](api/test/control-tower.e2e-spec.ts) | API tests: parallel receive, no oversell, 409s, exception lifecycle |
+| [`api/prisma/schema.prisma`](api/prisma/schema.prisma) | Data model ([ERD](docs/diagrams/erd.md)) |
+| [`web/src/api/api.ts`](web/src/api/api.ts) | Every API call, and the cache tags that refresh the screens after a change |
+
+Folders: `api/src/<area>/` holds one module per business area (controller → DTO → service). `web/src/pages/` holds one file per screen.
 
 ## How it works
 
@@ -21,8 +68,8 @@ React (RTK Query) ──HTTP /api/v1──► NestJS: guard → controller → D
                                        5. open / resolve exceptions, write audit rows
 ```
 
-- **Allocation engine** (`api/src/planning/engine/engine.ts`) is a pure function: same input, same output, no DB or clock.
-  Lines are served by priority, then order creation time, then order number, then line number.
+- **Allocation:** lines are served by priority, then order creation time, then order number, then line number.
+  A HIGH order can take stock from a LOW one until that order is being packed (FULFILLING).
 - **Concurrency:**
   - per-SKU row locks
   - a `version` column for stale edits (409)
@@ -31,7 +78,10 @@ React (RTK Query) ──HTTP /api/v1──► NestJS: guard → controller → D
 - **Exceptions:**
   - types: late promise, backorder, supply risk, high-priority short, promise slipped (with its cause)
   - lifecycle: OPEN → ACKNOWLEDGED → RESOLVED, where RESOLVED is set by the replan
-- **Auth:** stub (D10). The UI picks a user ("Acting as") and sends `X-User-Id`; two roles, PLANNER and SUPERVISOR.
+- **Read cache:** GET responses are cached under one data version that goes up after every write, so a write is
+  visible on the very next read; the ETag is that version, so unchanged pages get `304`. About 4× more reads per
+  second, measured: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) (and why there are no read replicas).
+- **Auth:** stub (decision D10). The UI sends `X-User-Id`; there are two roles, PLANNER and SUPERVISOR. Real login would replace only the guard.
 
 ### AI features
 
@@ -44,38 +94,70 @@ Both follow the same steps:
 - The planner applies the ones they want, through the same services the buttons use.
 - Audit rows link to the logged AI interaction.
 
-Without `ANTHROPIC_API_KEY`, a rule-based reader is used, so everything runs without a key.
+Three readers sit behind one interface, with the same prompt, output schema and checks:
+
+| Reader | Setting | Notes |
+|---|---|---|
+| Rules | default | No model. Also the automatic fallback when a model fails or times out. |
+| Local open model (Ollama) | `AI_PROVIDER=local`, `OLLAMA_MODEL=qwen3:4b` | Runs on the laptop GPU. No key, no data leaves the machine. |
+| Claude | `ANTHROPIC_API_KEY` | Written from the official SDK docs. Not run: I had no API key. |
+
+**Evaluation:** [`docs/EVAL.md`](docs/EVAL.md) scores every reader on the same 22 notes (plain requests, paraphrases,
+two requests in one note, notes it must refuse, prompt injections). `npm run eval` reruns it.
+Latest run: rules 15/22, **qwen3:4b 19/22 with no unsafe actions**, qwen3:8b 12/22 (bigger was worse here, so the default is 4B).
+AI calls are limited to 20 per user per minute (`AI_RATE_LIMIT`).
+
+| Explain an exception | Note → actions |
+|---|---|
+| ![Explain](docs/screenshots/exception-explain.jpg) | ![AI assist](docs/screenshots/ai-assist.jpg) |
 
 ## Run locally
 
-Needs Node 20+ and MySQL 8.
+Needs Node 20+ and either Docker or your own MySQL 8.
 
 ```bash
-# API
+docker compose up -d          # MySQL 8 on localhost:3307 (skip if you use your own MySQL)
+
 cd api
-cp .env.example .env          # set DATABASE_URL
+cp .env.example .env          # already points at the Docker MySQL
 npm install
 npx prisma migrate deploy
 npm run seed                  # demo data (wipes the database)
-npm run start:dev             # http://localhost:3000/api/v1/health
+npm run start:dev             # http://localhost:3000/api/v1/health · docs at /api/docs
 
-# Web (second terminal)
-cd web
+cd ../web                     # second terminal
 cp .env.example .env
 npm install
 npm run dev                   # http://localhost:5173
 ```
 
-Pick a user in **Acting as** (top right). Meera is the supervisor.
+### Environment variables
+
+| Variable | App | Required | Default | Purpose |
+|---|---|---|---|---|
+| `DATABASE_URL` | api | yes | none | MySQL connection string |
+| `CORS_ORIGIN` | api | no | `http://localhost:5173` | Allowed frontend origins, comma-separated |
+| `PORT` | api | no | `3000` | API port |
+| `PLANNING_TODAY` | api | no | real date | Pin "today" (`YYYY-MM-DD`) for reproducible demos |
+| `AI_PROVIDER` | api | no | none | `local` = Ollama model; `fallback` = rules even if a model is configured |
+| `OLLAMA_MODEL` / `OLLAMA_URL` | api | no | `qwen3:4b` / `http://127.0.0.1:11434` | Local model (after `ollama pull qwen3:4b`) |
+| `ANTHROPIC_API_KEY` | api | no | none | Use Claude for the AI features |
+| `AI_RATE_LIMIT` | api | no | `20` | AI calls per user per minute |
+| `READ_CACHE` | api | no | on | `off` disables the GET cache (to compare speed) |
+| `TEST_DATABASE_URL` | api tests | no | `DATABASE_URL` with db `control_tower_test` | Database for the API tests |
+| `VITE_API_URL` | web | no | `http://localhost:3000/api/v1` | API base URL, baked in at build time |
 
 ## Tests
 
 ```bash
 cd api
-npm test            # engine + AI rule reader unit tests (no database)
+npm test            # engine, AI rule reader and local-model provider unit tests (no database)
 npm run test:e2e    # API tests against a real MySQL test DB (control_tower_test)
+npm run bench       # load test of the main reads (API running)
+npm run eval        # AI evaluation (see docs/EVAL.md for how to point it at each reader)
 ```
 
+CI runs lint, both builds, the unit tests and the API tests (with a MySQL service container) on every push.
 The API tests cover:
 - double-click and parallel receive
 - parallel confirms that must not oversell
@@ -83,13 +165,22 @@ The API tests cover:
 - the exception lifecycle
 - preemption by priority
 - cancel and split
-- the AI propose / apply / audit flow
+- the AI propose / apply / audit flow and the rate limit
+- the read cache (a write is visible on the next read, 304, auth still checked)
+
+## Screenshots
+
+| Order detail | Supply |
+|---|---|
+| ![Order detail](docs/screenshots/order-detail.jpg) | ![Supply](docs/screenshots/supply.jpg) |
 
 ## Known limits and next steps
 
 - Partial receipts, warehouse time zones, transfer orders and real login (JWT) are not built (DESIGN.md §14).
 - The orders list sorts by risk in memory. That's fine for hundreds of orders; at scale, risk would be stored and sorted in SQL.
-- The rule-based note reader understands short, direct notes only.
+- The rule-based note reader understands short, direct notes only (see the paraphrase rows in `docs/EVAL.md`).
+- The cache lives in one process. With several API servers, the version counter and entries would move to Redis.
+- The deployed demo has no GPU, so it uses the rules reader; the local model runs on a laptop.
 
 ## How I built this
 
@@ -97,3 +188,8 @@ I wrote the design and the decisions first (`docs/DESIGN.md`, §13 lists each de
 then the schema and the engine with its tests, then the API, the UI and the AI features.
 I used Claude Code as a pair programmer for much of the implementation. I reviewed the code, ran and extended the tests,
 and checked every flow in the browser.
+
+After the first version, I added a local LLM and an evaluation (`docs/EVAL.md`). The first evaluation run found two real
+problems: the model got date arithmetic wrong, and a prompt injection made it write until it timed out. I fixed both in
+code (the server now does the date math and refuses more than 5 actions per note) and re-ran the same evaluation.
+I also added the read cache and measured it before and after (`docs/PERFORMANCE.md`).
