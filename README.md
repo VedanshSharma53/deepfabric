@@ -8,7 +8,7 @@ For every order line the system decides **where** it ships from, **how much** is
 
 **Stack:** NestJS 10 · Prisma 6 · MySQL 8 · React 18 · TypeScript · Redux Toolkit + RTK Query · Vite
 
-**Live demo:** _link added after deployment_ (Vercel + Render + Aiven + Groq; see [`docs/DEPLOY.md`](docs/DEPLOY.md)).
+**Live demo:** https://deepfabric.vercel.app (pick a user under **Acting as**, top right). Hosted on Vercel + Render + Aiven + Groq; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 The API is on Render's free plan, kept awake during the review window by a scheduled health check; if it has
 slept, the first request takes about a minute.
 
@@ -157,6 +157,7 @@ all in one transaction.
 | Receipt canceled after it was used | Replan: the lines lose that supply and get BACKORDER / PROMISE_SLIPPED with the receipt as the cause | engine "canceled receipt"; seed R-103 |
 | Partial allocation, inbound arrives later | The line keeps its partial allocation and a backorder. Any new supply (receipt, adjustment, return) replans and completes it; the exception resolves itself | API "adding stock re-plans" |
 | Order edited after confirmation | Versioned PATCH with the full line list (edit, add, remove) → replan. A stale version → 409 | API "order edits after confirmation", "second save gets 409" |
+| Reassign a line's location | The dialog runs the engine once per location (dry run) and shows the line's promise or shortage from each, the best one, and how many other orders would get worse. Reassigning pins the line there (D2) and replans | API "reassign location" |
 | Order canceled | Its allocations are released and the next order in line gets the units. While packing: supervisor only (D12) | API "cancelling an order releases its stock" |
 | Out-of-order updates | The engine always plans from the current stored data, not from the last result, so the order changes arrive in doesn't matter. Stale client saves fail on `version` | engine "determinism (shuffled input)" |
 | Rapid edits | Per-SKU lock serializes them; a replan replaces allocations (delete + insert), never adds to them | API concurrency tests |
@@ -349,11 +350,12 @@ npm run eval        # AI evaluation (see docs/EVAL.md for how to point it at eac
 ```
 
 CI runs lint, both builds, the unit tests and the API tests (with a MySQL service container) on every push.
-78 tests: 40 unit (engine, AI rule reader, model providers, answer cache) and 38 API tests on a real MySQL.
+79 tests: 40 unit (engine, AI rule reader, model providers, answer cache) and 39 API tests on a real MySQL.
 The API tests cover:
 - double-click and parallel receive
 - order edits after confirmation (qty change, add and remove lines) and bulk create (all or nothing)
 - catalog create / edit (audited, codes fixed)
+- reassign location: the per-location preview, then the reassign
 - a new day: promises move to the new date with no false "promise slipped"
 - parallel confirms that must not oversell
 - stale versions → 409

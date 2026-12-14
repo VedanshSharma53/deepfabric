@@ -346,6 +346,7 @@ GET  /orders?q=&status=&priority=&exceptionType=&from=&to=&sort=newest|oldest|pr
 POST /orders · POST /orders/bulk · GET /orders/:id · PATCH /orders/:id {…, version}
 POST /orders/:id/confirm | /start-fulfillment | /ship   {version}
 POST /orders/:id/cancel                  {reasonCode, note, version}
+GET  /order-lines/:id/location-options   (dry run: the line's promise from each location)
 POST /order-lines/:id/reassign-location {locationId, reason}
 POST /order-lines/:id/override-promise   {date, reason}
 POST /orders/:id/split-shipment          {shipNow: [{lineId, qty}], reason, version} → creates follow-up order
