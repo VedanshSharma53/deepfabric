@@ -1,7 +1,7 @@
 # Design: Order Promising & Inventory Control Tower
 
-> Status: **DRAFT**. Every decision marked **🟡 OPEN** needs an owner's call before we code it.
-> Decided items are marked **✅**.
+> Written before the code (8 Dec) and kept in step with it since. The decisions (D1–D15) are in §13; each one
+> says what was chosen, what was rejected, and why. The code refers to them by number (e.g. `// D6`).
 
 ---
 
@@ -19,7 +19,7 @@ planner can act. Every change is audited. Two AI helpers propose actions but nev
 
 | Term | Meaning |
 |---|---|
-| SKU | A product we stock (`sku_code`, e.g. `SKU-001`) |
+| SKU | A product we stock (`sku_code`, e.g. `SKU-1001`) |
 | Location | A warehouse (`HYD`, `BLR`, `PUN`) |
 | On-hand | Units physically in a location right now |
 | Receipt | An inbound shipment: SKU, location, qty, expected arrival, status |
@@ -71,7 +71,7 @@ Timestamps are UTC.
 | `sku_code` UNIQUE | Brief. People search by code; UNIQUE blocks duplicates |
 | `name` | Brief. Display |
 | `uom` | Brief (optional). **Unit of measure**: `EA` = "each" (single pieces); others would be BOX, KG. Display only: "20 EA" |
-| `lead_time_days` NULL | Brief (optional). Only used for the "estimated by lead time" hint on backorders (D5) |
+| `lead_time_days` NULL | Brief (optional). Shown on the SKU pages; never used to invent a promise date (D5) |
 
 ### 4.2 `locations`: warehouses
 | Column | Why it exists |
@@ -271,7 +271,7 @@ planSku(input: {
    - Reason examples: "In stock at HYD" · "Waiting for inbound R-104 arriving 15 Dec" · "4 units short; no inbound supply".
 6. **ATP** per location and date = what is left in the buckets.
 
-### 6.3 Worked example (becomes a unit test)
+### 6.3 Worked example (tested in `engine.spec.ts`)
 SKU A @ HYD: on-hand 10, R-104 +20 on 15 Dec. Today 8 Dec.
 
 | Line | Priority | Qty | Allocation | Backorder | Promise | Reason |
@@ -350,8 +350,9 @@ GET  /order-lines/:id/location-options   (dry run: the line's promise from each 
 POST /order-lines/:id/reassign-location {locationId, reason}
 POST /order-lines/:id/override-promise   {date, reason}
 POST /orders/:id/split-shipment          {shipNow: [{lineId, qty}], reason, version} → creates follow-up order
+POST /orders/:id/returns                 {lineId, qty, condition, reason, note, version}  (D14)
 POST /receipts/:id/expedite              {expectedArrivalDate, reason, version}
-GET  /exceptions?type=&status=&priority=  · POST /exceptions/:id/acknowledge {note}
+GET  /exceptions?type=&status=&priority=  · GET /exceptions/:id · POST /exceptions/:id/acknowledge {note}
 GET  /audit?entityType=&entityId=
 POST /ai/note-actions {note} → proposals    POST /ai/interactions/:id/apply {actionIds}
 POST /ai/exceptions/:id/summary             POST /ai/interactions/:id/reject
@@ -436,7 +437,7 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
 | D2 | **Preferred location is strict:** if set, the line ships only from there; the planner's "reassign" changes it. Rejected alternative: *soft* (try it first, fall back to others) — more engine branches and "reassign" would mean little. | ✅ Decided |
 | D3 | **One location per line**, no automatic splitting (splitting is the planner's "split shipment"). With no preferred location: pick the location that covers the full qty earliest → else the one covering the most → else lowest location code. Always the same answer for the same data. | ✅ Decided |
 | D4 | **Tie-breaker uses `created_at`**, as the brief says. Known alternative (in README): confirmation time, so a draft that sat for a week doesn't jump ahead of orders confirmed before it. | ✅ Decided |
-| D5 | **Backordered line has no promised date.** Reason says "N units short". If the SKU has `lead_time_days`, the UI adds a hint "est. by lead time: 22 Dec" (a hint, not a promise). Rejected: promising `today + lead time`, because that would be promising stock nobody has ordered. | ✅ Decided |
+| D5 | **Backordered line has no promised date.** Reason says "N units short". Lead time is stored and shown on the SKU page, but never turned into a date. Rejected: promising `today + lead time`, because that would be promising stock nobody has ordered. | ✅ Decided |
 | D6 | **Ship complete + split shipment.** An order starts fulfilling only when every line is in stock. To avoid one missing line blocking everything, the planner can split: ready quantities ship now, the rest moves to a follow-up order (`SO-2020-S1`, `parent_order_id`) with the same priority and `created_at`, so it keeps its queue place. Rejected: (a) ship complete only, where one missing line blocks the order; (c) line-level statuses, which add more states and tests. | ✅ Decided |
 | D7 | **Exceptions are stored** with a lifecycle (OPEN → ACKNOWLEDGED → RESOLVED, auto-resolved by replan), not computed on the fly. The brief asks for an exception lifecycle, and a planner's acknowledgement and note must be remembered. | ✅ Decided |
 | D8 | **Receive full quantity only.** Partial receipts are a next step. | ✅ Decided |
