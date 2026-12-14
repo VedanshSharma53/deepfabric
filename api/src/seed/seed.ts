@@ -257,6 +257,9 @@ async function main() {
         ['SKU-1012', 5, 'HYD'],
       ]),
       mk('SO-2016', 'Pebble Cafe', 'LOW', 9, [['SKU-1011', 6]]),
+      // The customer wants Pune, which has no HDMI cables; HYD has plenty.
+      // "Reassign location" (with its per-location preview) fixes it.
+      mk('SO-2024', 'Yarrow Events', 'MED', 6, [['SKU-1006', 30, 'PUN']]),
       // Orders that go through the full lifecycle below
       mk('SO-2017', 'Quartz Legal', 'MED', 2, [['SKU-1006', 10, 'HYD']]),
       mk('SO-2018', 'Ridge Mining', 'MED', 2, [['SKU-1012', 8, 'PUN']]),
@@ -380,8 +383,13 @@ async function main() {
   );
 
   // 7. A planner acknowledges one exception
+  // No location has headsets for SO-2007: the supervisor is chasing the supplier.
   const someException = await prisma.planException.findFirst({
-    where: { type: 'BACKORDER', status: 'OPEN' },
+    where: {
+      type: 'BACKORDER',
+      status: 'OPEN',
+      orderLine: { order: { orderNumber: 'SO-2007' } },
+    },
   });
   if (someException)
     await exceptions.acknowledge(
