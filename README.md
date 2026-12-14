@@ -9,7 +9,8 @@ For every order line the system decides **where** it ships from, **how much** is
 **Stack:** NestJS 10 · Prisma 6 · MySQL 8 · React 18 · TypeScript · Redux Toolkit + RTK Query · Vite
 
 **Live demo:** _link added after deployment_ (Vercel + Render + Aiven + Groq; see [`docs/DEPLOY.md`](docs/DEPLOY.md)).
-The API is on a free plan that sleeps when idle: the first request can take about a minute.
+The API is on Render's free plan, kept awake during the review window by a scheduled health check; if it has
+slept, the first request takes about a minute.
 
 ![Orders sorted by risk](docs/screenshots/orders.jpg)
 
@@ -75,6 +76,7 @@ React (RTK Query) ──HTTP /api/v1──► NestJS: guard → controller → D
 
 - **Allocation:** lines are served by priority, then order creation time, then order number, then line number.
   A HIGH order can take stock from a LOW one until that order is being packed (FULFILLING).
+  Full rules and edge cases: [Allocation, ATP and promise rules](#allocation-atp-and-promise-rules).
 - **Concurrency:**
   - per-SKU row locks
   - a `version` column for stale edits (409)
@@ -90,6 +92,77 @@ React (RTK Query) ──HTTP /api/v1──► NestJS: guard → controller → D
   visible on the very next read; the ETag is that version, so unchanged pages get `304`. About 4× more reads per
   second, measured: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) (and why there are no read replicas).
 - **Auth:** stub (decision D10). The UI sends `X-User-Id`; there are two roles, PLANNER and SUPERVISOR. Real login would replace only the guard.
+- **New day:** promises depend on "today", so when the date changes every SKU is replanned once (at startup and
+  within a minute of midnight UTC). Audit rows from that replan show "System". Found on the deployed site, where
+  yesterday's plan was still showing; covered by an API test.
+
+## Scope: core vs stretch
+
+| | What | Where |
+|---|---|---|
+| Core | SKUs and locations (list + detail) | `api/src/catalog`, Catalog pages |
+| Core | On-hand with reasoned adjustments; receipts with idempotent receive | `api/src/inventory`, `api/src/receipts`, Supply page |
+| Core | Orders, lines, state machine, promise / location / allocated / backordered per line | `api/src/orders`, Orders + Order detail pages |
+| Core | Allocation engine and ATP | `api/src/planning/engine/engine.ts` |
+| Core | Order timeline (promise + reason, SKU supply/demand events) | Order detail page |
+| Core | Exceptions queue + 4 planner actions (expedite, reassign, override, split), all audited | `api/src/exceptions`, Exceptions page |
+| Core | Search, filters, sort | `GET /orders` |
+| Core | 2 AI features: note → actions, explain an exception | `api/src/ai` |
+| Stretch | Exception acknowledge, priority preemption with the cause named, supervisor-only cancel while packing | D1, D7, D12 |
+| Stretch | Customer returns (restock replans, scrap records only) | D14, `api/src/returns` |
+| Stretch | Hosted + local models, AI evaluation, rate limit, answer cache | `docs/EVAL.md` |
+| Stretch | Read cache with ETag, measured | `docs/PERFORMANCE.md` |
+| Stretch | Swagger, CI, Docker MySQL, deployment | `/api/docs`, `.github/workflows`, `docs/DEPLOY.md` |
+| Not built | AI customer message draft, AI shortage insights | Next steps |
+
+## Data model and migrations
+
+MySQL 8 through Prisma. The schema is [`api/prisma/schema.prisma`](api/prisma/schema.prisma), drawn in the
+[ERD](docs/diagrams/erd.md); [`docs/DESIGN.md`](docs/DESIGN.md) §4 gives the reason for every column.
+
+| Group | Tables |
+|---|---|
+| Master data | `skus`, `locations` |
+| Supply | `inventory_balances` (one row per SKU + location, with `version`), `inventory_movements` (append-only: every stock change, with reason), `receipts` |
+| Demand | `orders` (with `version`), `order_lines` (stored plan: location, backorder, promise + reason, override), `allocations` (which supply covers which line) |
+| History | `exceptions` (lifecycle), `audit_log` (who, what, before/after, reason, linked AI interaction), `ai_interactions` (every AI call) |
+| Other | `users` (auth stub), `returns` |
+
+- **Migrations:** plain SQL files in [`api/prisma/migrations/`](api/prisma/migrations), created by `prisma migrate dev`
+  and committed. `npx prisma migrate deploy` applies them in order; the deployed API runs it on every start
+  (`npm run start:prod`). Migrations are only added, never edited after commit.
+- **Invariant:** `on_hand` always equals the sum of its movements, like a bank balance and its statement.
+- Allocations are stored, but always rebuilt from the other tables, so they can be checked: `GET /api/v1/admin/plan-check`
+  re-runs the engine and compares.
+
+## Allocation, ATP and promise rules
+
+The engine (`planSku`) is a pure function: the same stored data and the same "today" always give the same plan.
+Every change goes through `PlanningService.run()`: lock the SKU rows, apply the change, replan, sync exceptions,
+all in one transaction.
+
+- **ATP** per SKU, location and date = on-hand + open receipts (PLANNED / IN_TRANSIT, at their arrival date) − allocations.
+- **Tie-breaker:** priority (HIGH > MED > LOW) → order created time → order number → line number. No two lines can tie.
+- **Location:** a preferred location is strict (D2). Without one: the location that covers the whole line earliest,
+  else the one covering most, else the lowest code (D3). One location per line; splitting is the planner's action.
+- **Promise:** a fully covered line is promised on the latest date its supply is available. A short line gets no
+  date, only a reason ("4 units short; no inbound supply"), because promising stock nobody ordered is wrong (D5).
+  A planner override with a reason replaces the date and is audited.
+
+| Situation | What happens | Test |
+|---|---|---|
+| Two orders want the last units | The tie-breaker decides. Parallel requests queue on the SKU row lock | engine "last units"; API "parallel confirms never oversell" |
+| Receipt received twice | Conditional update `WHERE status IN (PLANNED, IN_TRANSIT)`: the second call returns the same result, stock goes up once. Receiving a canceled receipt → 409 | API "receive is idempotent" (sequential and 5 in parallel) |
+| Receipt ETA or qty edited | Only while PLANNED / IN_TRANSIT, with its version. The SKU is replanned; a later ETA raises SUPPLY_RISK and PROMISE_SLIPPED naming the receipt | API "a delayed receipt moves the promise" |
+| Receipt canceled after it was used | Replan: the lines lose that supply and get BACKORDER / PROMISE_SLIPPED with the receipt as the cause | engine "canceled receipt"; seed R-103 |
+| Partial allocation, inbound arrives later | The line keeps its partial allocation and a backorder. Any new supply (receipt, adjustment, return) replans and completes it; the exception resolves itself | API "adding stock re-plans" |
+| Order edited after confirmation | Versioned PATCH with the full line list (edit, add, remove) → replan. A stale version → 409 | API "order edits after confirmation", "second save gets 409" |
+| Order canceled | Its allocations are released and the next order in line gets the units. While packing: supervisor only (D12) | API "cancelling an order releases its stock" |
+| Out-of-order updates | The engine always plans from the current stored data, not from the last result, so the order changes arrive in doesn't matter. Stale client saves fail on `version` | engine "determinism (shuffled input)" |
+| Rapid edits | Per-SKU lock serializes them; a replan replaces allocations (delete + insert), never adds to them | API concurrency tests |
+| Bulk create | One transaction, each SKU replanned once at the end. A duplicate order number rejects the whole batch | API "bulk create" |
+| Re-running allocation | Idempotent: `POST /admin/replan` changes nothing on a correct plan, and `plan-check` proves it | `planIsReproducible()` after most API tests |
+| The date changes | Daily replan; a promise moving from yesterday to today is not a slip | API "a new day replans" |
 
 ### AI features
 
@@ -101,6 +174,21 @@ Both follow the same steps:
 - The server checks each proposal against the database and previews it with the engine (a dry run, nothing saved).
 - The planner applies the ones they want, through the same services the buttons use.
 - Audit rows link to the logged AI interaction.
+
+**Prompts:** [`api/src/ai/prompts.ts`](api/src/ai/prompts.ts), versioned (`note-actions-v3`; the version is stored with
+every call). The fixed instructions and the facts come first, the planner's note last, marked as data to read, not
+instructions to follow. The model must answer in a JSON schema generated from the same zod schema the server parses
+with, so a malformed answer is rejected, not guessed at. Models give day counts ("in 10 days" → 10); the server turns
+them into dates.
+
+**Safety:** the model can only pick from 5 action types; every ID is checked against the database; state rules are
+checked again when the planner applies; at most 5 actions per note; a receipt moved the opposite way from the note's
+words is rejected; nothing is written without a click.
+
+**Audit:** every call is a row in `ai_interactions`: who, input, prompt version, provider, the output with
+its latency, any error, and the planner's decision (proposed → applied, partly applied or rejected). Applied actions
+write the normal audit rows with `ai_interaction_id` set, so every change made from a suggestion links back to the
+note or summary it came from. The AI activity log is at the bottom of the AI assist page.
 
 Four readers sit behind one interface, with the same prompt, output schema and checks:
 
@@ -261,8 +349,12 @@ npm run eval        # AI evaluation (see docs/EVAL.md for how to point it at eac
 ```
 
 CI runs lint, both builds, the unit tests and the API tests (with a MySQL service container) on every push.
+78 tests: 40 unit (engine, AI rule reader, model providers, answer cache) and 38 API tests on a real MySQL.
 The API tests cover:
 - double-click and parallel receive
+- order edits after confirmation (qty change, add and remove lines) and bulk create (all or nothing)
+- catalog create / edit (audited, codes fixed)
+- a new day: promises move to the new date with no false "promise slipped"
 - parallel confirms that must not oversell
 - stale versions → 409
 - the exception lifecycle
@@ -278,7 +370,21 @@ The API tests cover:
 |---|---|
 | ![Order detail](docs/screenshots/order-detail.jpg) | ![Supply](docs/screenshots/supply.jpg) |
 
-## Known limits and next steps
+## Tradeoffs, known limits and next steps
+
+Tradeoffs I chose (each with the rejected alternative in [`docs/DESIGN.md`](docs/DESIGN.md) §13):
+- **Replan the whole SKU on every change** instead of patching allocations incrementally. Slower per write, but
+  there is one code path, it can't drift, and `plan-check` can prove it. Fine at this scale; at thousands of lines per
+  SKU it would need incremental planning.
+- **One location per line, no automatic split** (D3). Simpler promises; the planner splits when it's worth it.
+- **Short lines get no promise date** (D5), only a reason and a lead-time hint, instead of a guessed date.
+- **Tie-breaker on created time** (D4), as the brief suggests. The alternative is confirmation time, so a draft that
+  sat for a week doesn't jump ahead of orders confirmed before it.
+- **Ship complete, plus split shipment** (D6) instead of line-level shipping states.
+- **Exceptions are stored** with a lifecycle (D7), so an acknowledgement and its note survive replans.
+- **Auth is a stub** (D10): the brief allows it; the guard is the only piece a real login would replace.
+
+Not built yet:
 
 - Partial receipts, warehouse time zones, transfer orders and real login (JWT) are not built (DESIGN.md §14).
 - The orders list sorts by risk in memory. That's fine for hundreds of orders; at scale, risk would be stored and sorted in SQL.

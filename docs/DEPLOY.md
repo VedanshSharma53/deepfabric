@@ -37,7 +37,12 @@ Never paste keys or database passwords into chat, issues or git. They go only in
    ```
 
    The seed's dates are relative to the day you run it. Run `npm run seed` again (same way) the day
-   before reviewers look, so "late" and "overdue" still make sense.
+   before reviewers look, so "late" and "overdue" still make sense. The seed writes around the API, so for up to
+   a minute the API's read cache can still serve the old data: wait a minute and refresh (or restart the service on
+   Render).
+
+   You don't need to re-seed just because the date changed: the API replans every SKU when the date changes
+   (DESIGN.md D15), so promises always start from today.
 
 ## 2. AI key: Groq (optional)
 
@@ -130,7 +135,8 @@ about a minute while it wakes up; after that it's fast.
 | AI chip says "Rules engine" | `AI_PROVIDER` not `hosted` → set it and redeploy |
 | AI notice "API key was rejected" | Wrong `LLM_API_KEY` → create a new key in Groq and update it on Render |
 | AI log shows `api.groq.com 429` | Free-tier limit reached (usually tokens per minute: about 3 notes a minute). The API pauses Groq for as long as Groq asks and the rules answer meanwhile. Render's log shows the remaining quota after each call |
-| Orders look "too late" days later | Re-run the seed against Aiven (step 1.4) |
+| Orders look "too late" days later | Expected: requested dates in the seed don't move, so as days pass more orders become late. Re-run the seed against Aiven (step 1.4) |
+| Top bar shows "plan mismatches" right after a restart | The daily replan runs in the background for a few seconds after startup; refresh |
 
 ## Running it on your own machine instead
 

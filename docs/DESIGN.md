@@ -60,7 +60,7 @@ Timestamps are UTC.
 | Group | Tables | Serves |
 |---|---|---|
 | Master data | `skus`, `locations` | core objects |
-| Supply | `inventory_balances`, `inventory_movements`, `receipts` | on-hand, adjustments with reason, inbound receipts, timeline |
+| Supply | `inventory_balances`, `inventory_movements`, `receipts`, `returns` | on-hand, adjustments with reason, inbound receipts, customer returns, timeline |
 | Demand | `orders`, `order_lines`, `allocations` | orders, lines, computed per-line plan |
 | History & monitoring | `exceptions`, `audit_log`, `ai_interactions` | exceptions queue, audit trail, AI logs |
 | Access | `users` | who acted (audit) and what they may do (D10) |
@@ -94,7 +94,7 @@ Append-only: rows are never updated or deleted. Every change to `on_hand` writes
 | Column | Why it exists |
 |---|---|
 | `sku_id`, `location_id` | Which shelf changed |
-| `type` | Why it changed: `ADJUSTMENT` (manual correction), `RECEIPT` (a receipt arrived), `SHIPMENT` (an order left the building). These are *stock events*, not order statuses |
+| `type` | Why it changed: `ADJUSTMENT` (manual correction), `RECEIPT` (a receipt arrived), `SHIPMENT` (an order left the building), `RETURN` (a customer sent goods back, D14). These are *stock events*, not order statuses |
 | `delta` | The change, plus or minus: +20 receipt, −8 shipment, −2 damaged |
 | `reason` | Brief: adjustments need a reason ("cycle count: 2 damaged"). For receipts/shipments the system writes it ("Received R-104") |
 | `receipt_id` NULL, `order_id` NULL | The record that caused it, so the timeline can say "+20 from R-104" |
@@ -169,7 +169,7 @@ No duplicate OPEN exceptions: replan holds the SKU lock and checks for an open o
 ### 4.10 `audit_log`: who changed what, when, and why
 | Column | Why it exists |
 |---|---|
-| `user_id`, `action`, `entity_type`, `entity_id` | Who did what to which record |
+| `user_id`, `action`, `entity_type`, `entity_id` | Who did what to which record. `user_id` is NULL only for the automatic daily replan (D15) |
 | `before`, `after` JSON | What exactly changed |
 | `reason` | Brief: planner actions need reasons |
 | `ai_interaction_id` NULL | Links a change to the AI suggestion it came from |
@@ -325,18 +325,19 @@ with weights HIGH 3, MED 2, LOW 1. Simple and explainable; tune later.
 | Module | Responsibility |
 |---|---|
 | `common` | ActorGuard + RolesGuard (auth stub), Prisma exception filter, clock, dates, version check, risk score |
-| `catalog` | SKUs, locations |
+| `catalog` | SKUs, locations (create, edit; codes fixed) |
 | `inventory` | balances, adjustments, ATP view, SKU timeline |
 | `receipts` | CRUD + transitions (receive, cancel, update ETA) |
 | `orders` | CRUD, lines, transitions, search/filter/sort |
-| `planning` | `engine.ts` (pure) + `PlanningService.run()` (lock → change → engine → persist → exceptions), plan check, dry-run `simulate()` |
+| `planning` | `engine.ts` (pure) + `PlanningService.run()` (lock → change → engine → persist → exceptions), plan check, dry-run `simulate()`, daily replan (D15) |
+| `returns` | customer returns (D14) |
 | `exceptions` | queue, acknowledge, planner actions |
 | `audit` | `AuditService.record()` used by every module, read API |
-| `ai` | provider interface (`FallbackProvider`, `ClaudeProvider`), the two features, interaction log |
+| `ai` | provider interface (`HostedProvider`, `LocalProvider`, `ClaudeProvider`, `FallbackProvider`), the two features, validation, answer cache, interaction log |
 
 ### 9.1 API (`/api/v1`)
 ```
-GET  /skus · POST /skus                     GET /locations · POST /locations
+GET  /skus · POST /skus · PATCH /skus/:id   GET /locations · POST /locations · PATCH /locations/:id
 GET  /inventory            (balances + ATP)  POST /inventory/adjustments {skuId, locationId, delta, reason, version}
 GET  /skus/:id/timeline    (supply + demand events)
 GET  /receipts · POST /receipts · PATCH /receipts/:id {expectedArrivalDate?, qty?, status?, reason, version}
@@ -404,6 +405,7 @@ most 5 actions, model output is capped in length, and a receipt proposal whose d
 | Page | Content |
 |---|---|
 | Orders | Search, filters (status, priority, exception type, date range), sort (promised, risk, oldest), pagination, bulk create |
+| Catalog | SKU and location lists with create; detail pages with edit, stock per location, open receipts and (SKU) the timeline |
 | Order detail | Header + transitions · lines (requested / allocated / backordered / location / promise + reason) · SKU timeline · planner actions · audit trail |
 | Supply | Balances + time-phased ATP · receipts with receive / cancel / expedite · adjustments with reason |
 | Exceptions | Queue with filters, acknowledge, actions, AI summary panel |
@@ -420,6 +422,8 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
   canceled receipt · delayed receipt · determinism (shuffle input → same output) · preferred location.
 - **API tests** (real MySQL test DB, supertest): receive is idempotent · stale version → 409 · order edit triggers
   replan · cancel releases ATP · exception opens → acknowledged → auto-resolves · reproducibility (`/admin/replan` = stored plan).
+- Added later: bulk create, catalog edits, the daily replan (D15), returns, AI validation and rate limit, the read cache.
+  The README's "Tests" section lists them all.
 
 ---
 
@@ -439,8 +443,9 @@ State: **RTK Query** for server data (cache tags invalidate after mutations), a 
 | D10 | **Auth stub with two roles.** No real login. A `users` table (`id`, `name`, `role`: PLANNER \| SUPERVISOR) is seeded with 3–4 people. The UI has a "Acting as" dropdown; every request sends header `X-User-Id`. An `ActorGuard` rejects unknown users and attaches the user to the request; a `RolesGuard` + `@Roles('SUPERVISOR')` decorator protects sensitive endpoints. Audit rows store the user. A real system swaps only the guard for JWT login. | ✅ Decided |
 | D11 | **Dates in UTC days.** Location timezones are not stored or used (next step). | ✅ Decided |
 | D12 | **Cancel needs a reason; cancel from FULFILLING needs a supervisor.** Every cancel requires a reason code (CUSTOMER_REQUEST, STOCK_DAMAGED, ADDRESS_ISSUE, DUPLICATE_ORDER, OTHER) plus a note. Cancelling a FULFILLING order (goods already being packed) is allowed only for SUPERVISOR (D10). The hard allocations are released and the SKU replanned, so other orders can get that stock. | ✅ Decided |
+| D13 | **Hosting.** Local: MySQL (own install or `docker-compose.yml`) + optional Ollama. Deployed: Aiven (MySQL) + Render (API) + Vercel (web) + Groq free tier (AI), all free plans, steps in `docs/DEPLOY.md`. Rejected: hosting on a home or office machine (uptime and security depend on one box) and paying for an API for a demo. Trade-offs accepted: Render's free plan sleeps when idle (a scheduled health check keeps it awake during the review window), and Groq's free tier caps requests per day (the rules answer when it does). | ✅ Decided |
 | D14 | **Returns are supply, refunds are out of scope.** Only SHIPPED orders; never more than shipped (sum of earlier returns, checked inside the locked transaction); the order's `version` must match, so a double submit gets 409. RESTOCK goes through `PlanningService.run()` like a receipt: stock up, `RETURN` movement, replan, so returned units can clear a backorder in the same transaction. SCRAP records the return without stock. Rejected: (a) returns as a plain stock adjustment, which loses the link to the order and the "not more than shipped" rule; (b) refunds, because the system has no prices or payments: billing would act on a "return recorded" event. | ✅ Decided |
-| D13 | **Hosting.** Local: MySQL (own install or `docker-compose.yml`) + optional Ollama. Deployed: Aiven (MySQL) + Render (API) + Vercel (web) + Groq free tier (AI), all free plans, steps in `docs/DEPLOY.md`. Rejected: hosting on a home or office machine (uptime and security depend on one box) and paying for an API for a demo. Trade-offs accepted: Render's free plan sleeps when idle, and Groq's free tier caps requests per day (the rules answer when it does). | ✅ Decided |
+| D15 | **A new day replans everything (added 14 Dec, found on the deployed site).** Promises depend on "today", so a plan stored yesterday still promised in-stock lines for yesterday, `plan-check` reported mismatches, and the next write would have opened a false PROMISE_SLIPPED on every in-stock line. Now `DailyReplanService` replans each SKU (one transaction per SKU, in the background) shortly after startup and when the UTC date changes; a promise moving from a past day to today doesn't count as a slip; audit rows from it have no user ("System"). Rejected: computing promises at read time, which would make stored plans, exceptions and `plan-check` disagree with what the screen shows. | ✅ Decided |
 
 ---
 
