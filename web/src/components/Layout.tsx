@@ -26,6 +26,7 @@ export function Layout() {
             Exceptions {openCount > 0 && <span className="count">{openCount}</span>}
           </NavLink>
           <NavLink to="/supply">Supply</NavLink>
+          <NavLink to="/catalog">Catalog</NavLink>
           <NavLink to="/assistant">AI assist</NavLink>
         </nav>
         <div className="spacer" />

@@ -1,6 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { AssistantPage } from './pages/AssistantPage';
+import { LocationDetailPage, SkuDetailPage } from './pages/CatalogDetailPages';
+import { CatalogPage } from './pages/CatalogPage';
 import { ExceptionsPage } from './pages/ExceptionsPage';
 import { NewOrderPage } from './pages/NewOrderPage';
 import { OrderDetailPage } from './pages/OrderDetailPage';
@@ -18,6 +20,9 @@ export default function App() {
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/exceptions" element={<ExceptionsPage />} />
         <Route path="/supply" element={<SupplyPage />} />
+        <Route path="/catalog" element={<CatalogPage />} />
+        <Route path="/catalog/skus/:id" element={<SkuDetailPage />} />
+        <Route path="/catalog/locations/:id" element={<LocationDetailPage />} />
         <Route path="/assistant" element={<AssistantPage />} />
         <Route path="*" element={<Navigate to="/orders" replace />} />
       </Route>

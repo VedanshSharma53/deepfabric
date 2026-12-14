@@ -44,12 +44,29 @@ export const api = createApi({
       return headers;
     },
   }),
-  tagTypes: [...PLAN, 'Ai'],
+  tagTypes: [...PLAN, 'Ai', 'Catalog'],
   endpoints: (build) => ({
     // reference data
     getUsers: build.query<User[], void>({ query: () => '/users' }),
-    getSkus: build.query<Sku[], void>({ query: () => '/skus' }),
-    getLocations: build.query<Location[], void>({ query: () => '/locations' }),
+    getSkus: build.query<Sku[], void>({ query: () => '/skus', providesTags: ['Catalog'] }),
+    getLocations: build.query<Location[], void>({ query: () => '/locations', providesTags: ['Catalog'] }),
+    // Codes can't change; names show up on every planning screen, so those refetch too.
+    createSku: build.mutation<Sku, { skuCode: string; name: string; uom?: string; leadTimeDays?: number }>({
+      query: (body) => ({ url: '/skus', method: 'POST', body }),
+      invalidatesTags: ['Catalog'],
+    }),
+    updateSku: build.mutation<Sku, { id: number; name?: string; uom?: string; leadTimeDays?: number | null }>({
+      query: ({ id, ...body }) => ({ url: `/skus/${id}`, method: 'PATCH', body }),
+      invalidatesTags: ['Catalog', ...PLAN],
+    }),
+    createLocation: build.mutation<Location, { code: string; name: string }>({
+      query: (body) => ({ url: '/locations', method: 'POST', body }),
+      invalidatesTags: ['Catalog'],
+    }),
+    updateLocation: build.mutation<Location, { id: number; name: string }>({
+      query: ({ id, ...body }) => ({ url: `/locations/${id}`, method: 'PATCH', body }),
+      invalidatesTags: ['Catalog', ...PLAN],
+    }),
 
     // orders
     getOrders: build.query<Page<OrderSummary>, OrderFilters>({
@@ -211,6 +228,10 @@ export const {
   useGetUsersQuery,
   useGetSkusQuery,
   useGetLocationsQuery,
+  useCreateSkuMutation,
+  useUpdateSkuMutation,
+  useCreateLocationMutation,
+  useUpdateLocationMutation,
   useGetOrdersQuery,
   useGetOrderQuery,
   useCreateOrderMutation,
