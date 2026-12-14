@@ -11,6 +11,7 @@ import type {
   InventoryRow,
   LineInput,
   Location,
+  LocationOption,
   OrderDetail,
   OrderFilters,
   OrderSummary,
@@ -133,6 +134,10 @@ export const api = createApi({
       query: (arg) => ({ url: '/inventory', params: arg && arg.skuId ? { skuId: arg.skuId } : undefined }),
       providesTags: ['Inventory'],
     }),
+    getLocationOptions: build.query<LocationOption[], number>({
+      query: (lineId) => `/order-lines/${lineId}/location-options`,
+      providesTags: ['Order', 'Inventory', 'Receipt'],
+    }),
     getTimeline: build.query<TimelineEvent[], number>({
       query: (skuId) => `/skus/${skuId}/timeline`,
       providesTags: ['Inventory', 'Order', 'Receipt'],
@@ -228,6 +233,7 @@ export const {
   useGetUsersQuery,
   useGetSkusQuery,
   useGetLocationsQuery,
+  useGetLocationOptionsQuery,
   useCreateSkuMutation,
   useUpdateSkuMutation,
   useCreateLocationMutation,

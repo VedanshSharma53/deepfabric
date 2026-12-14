@@ -275,6 +275,45 @@ describe('bulk create', () => {
   });
 });
 
+describe('reassign location', () => {
+  it('previews the line from every location (dry run), then reassigns to the one that covers it', async () => {
+    await addStock(w, w.HYD, 4);
+    const o = await order(w, 8, { preferred: w.HYD });
+    const line = await lineOf(w, o.id);
+    expect(line.backorderedQty).toBe(4);
+    await addStock(w, w.BLR, 10);
+
+    const res = await as(w, w.planner).get(
+      `/order-lines/${line.id}/location-options`,
+    );
+    expect(res.status).toBe(200);
+    const byCode = Object.fromEntries(
+      (res.body as { code: string }[]).map((x) => [x.code, x]),
+    );
+    expect(byCode.HYD).toMatchObject({ current: true, backordered: 4 });
+    expect(byCode.BLR).toMatchObject({
+      current: false,
+      backordered: 0,
+      promised: '2026-12-08',
+      othersWorse: 0,
+    });
+    // The preview changed nothing.
+    expect((await lineOf(w, o.id)).backorderedQty).toBe(4);
+
+    await as(w, w.planner)
+      .post(`/order-lines/${line.id}/reassign-location`, {
+        locationId: w.BLR,
+        reason: 'BLR has all 8',
+      })
+      .expect(201);
+    expect(await lineOf(w, o.id)).toMatchObject({
+      plannedLocationId: w.BLR,
+      backorderedQty: 0,
+    });
+    await planIsReproducible();
+  });
+});
+
 describe('replanning', () => {
   it('adding stock re-plans: the backorder clears and its exception auto-resolves', async () => {
     await addStock(w, w.HYD, 4);

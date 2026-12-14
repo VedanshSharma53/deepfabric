@@ -244,3 +244,14 @@ export interface AiInteraction {
   createdAt: string;
   user: { name: string };
 }
+
+/** Reassign dialog: the line's plan if it shipped from each location (engine dry run). */
+export interface LocationOption {
+  locationId: number;
+  code: string;
+  name: string;
+  current: boolean;
+  promised: string | null;
+  backordered: number;
+  othersWorse: number;
+}

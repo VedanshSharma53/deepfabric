@@ -4,13 +4,13 @@ import {
   errorMessage,
   useCancelOrderMutation,
   useCreateReturnMutation,
-  useGetLocationsQuery,
+  useGetLocationOptionsQuery,
   useOverridePromiseMutation,
   useReassignLocationMutation,
   useSplitOrderMutation,
   useUpdateOrderMutation,
 } from '../api/api';
-import type { OrderDetail, OrderLine, Priority } from '../api/types';
+import type { LocationOption, OrderDetail, OrderLine, Priority } from '../api/types';
 import { day, label } from '../lib/format';
 import { Field, Modal } from './Modal';
 
@@ -140,7 +140,7 @@ export function EditOrderModal({ order, onClose }: { order: OrderDetail; onClose
 }
 
 export function ReassignModal({ line, onClose }: { line: OrderLine; onClose: () => void }) {
-  const { data: locations = [] } = useGetLocationsQuery();
+  const { data: options, isLoading: loadingOptions } = useGetLocationOptionsQuery(line.id);
   const [reassign, { isLoading }] = useReassignLocationMutation();
   const [locationId, setLocationId] = useState(String(line.preferredLocationId ?? line.plannedLocation?.id ?? ''));
   const [reason, setReason] = useState('');
@@ -153,16 +153,36 @@ export function ReassignModal({ line, onClose }: { line: OrderLine; onClose: () 
       setError(errorMessage(e));
     }
   };
+  // Best = fewest units short, then earliest promise.
+  const best = [...(options ?? [])].sort(
+    (a, b) => a.backordered - b.backordered || (a.promised ?? '9999').localeCompare(b.promised ?? '9999'),
+  )[0];
+  const outcome = (o: LocationOption) =>
+    o.backordered > 0 ? `${o.backordered} of ${line.qty} short` : `all ${line.qty} by ${day(o.promised)}`;
   return (
     <Modal title={`Ship line ${line.lineNo} from…`} onClose={onClose} onSubmit={submit} submitLabel="Reassign" busy={isLoading} error={error}>
-      <p className="muted">The line will only be planned from this location (D2). Check the Supply page for where stock is free.</p>
+      <p className="muted">The line will only be planned from this location (D2). Each option below is an engine dry run: nothing changes until you reassign.</p>
+      {loadingOptions ? <p className="muted">Checking each location…</p> : (
+        <table className="compact">
+          <thead><tr><th>Location</th><th>This line</th><th>Other orders</th></tr></thead>
+          <tbody>
+            {(options ?? []).map((o) => (
+              <tr key={o.locationId} className={String(o.locationId) === locationId ? 'highlight' : ''}>
+                <td><strong>{o.code}</strong>{o.current && <span className="muted small"> now</span>}{o === best && !o.current && <span className="good small"> best</span>}</td>
+                <td className={o.backordered > 0 ? 'short' : ''}>{outcome(o)}</td>
+                <td className="small">{o.othersWorse > 0 ? <span className="late">{o.othersWorse} get later or shorter</span> : 'no change'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <Field label="Location">
         <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
           <option value="" disabled>Choose…</option>
-          {locations.map((l) => <option key={l.id} value={l.id}>{l.code} · {l.name}</option>)}
+          {(options ?? []).map((o) => <option key={o.locationId} value={o.locationId}>{o.code} · {o.name} ({outcome(o)})</option>)}
         </select>
       </Field>
-      <Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Free stock at BLR" /></Field>
+      <Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Free stock at BLR" required /></Field>
     </Modal>
   );
 }

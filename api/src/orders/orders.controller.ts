@@ -20,13 +20,17 @@ import {
   UpdateOrderDto,
   VersionDto,
 } from './orders.dto';
+import { PlanningService } from '../planning/planning.service';
 import { OrdersService } from './orders.service';
 import { ApiTags } from '@nestjs/swagger';
 
 @ApiTags('orders')
 @Controller()
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly planning: PlanningService,
+  ) {}
 
   @Get('orders')
   list(@Query() query: ListOrdersQuery) {
@@ -100,6 +104,12 @@ export class OrdersController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.orders.splitShipment(id, dto, user);
+  }
+
+  /** Dry run for the reassign dialog: the line's promise from each location. */
+  @Get('order-lines/:id/location-options')
+  locationOptions(@Param('id', ParseIntPipe) id: number) {
+    return this.planning.locationOptions(id);
   }
 
   @Post('order-lines/:id/reassign-location')

@@ -120,6 +120,62 @@ export class PlanningService {
     return { ok: mismatches.length === 0, mismatches };
   }
 
+  /**
+   * For the "ship from…" dialog: what this line's promise would be from each location, by
+   * running the engine on a copy with the line pinned there (dry run, nothing saved). Also
+   * counts other lines that would get a later promise or a bigger shortage, because a
+   * high-priority line pinned somewhere can take stock from others (D1).
+   */
+  async locationOptions(lineId: number): Promise<
+    {
+      locationId: number;
+      code: string;
+      name: string;
+      current: boolean;
+      promised: string | null;
+      backordered: number;
+      othersWorse: number;
+    }[]
+  > {
+    const line = await this.prisma.orderLine.findUniqueOrThrow({
+      where: { id: lineId },
+      include: { order: true },
+    });
+    if (line.order.status !== 'CONFIRMED') return [];
+    const locations = await this.prisma.location.findMany({
+      orderBy: { code: 'asc' },
+    });
+    const { input, lines } = await this.loadInput(this.prisma, line.skuId);
+    const stored = new Map(lines.map((l) => [l.id, l]));
+    const isWorse = (lp: LinePlan) => {
+      const was = stored.get(lp.lineId);
+      if (!was) return false;
+      const before = was.promisedDate ? toDay(was.promisedDate) : null;
+      if (lp.backorderedQty > was.backorderedQty) return true;
+      return (
+        before !== null &&
+        (lp.promisedDate === null || lp.promisedDate > before)
+      );
+    };
+    return locations.map((loc) => {
+      const copy: PlanInput = structuredClone(input);
+      const mine = copy.lines.find((l) => l.lineId === lineId);
+      if (mine) mine.preferredLocationId = loc.id;
+      const plan = planSku(copy);
+      const lp = plan.lines.find((l) => l.lineId === lineId);
+      return {
+        locationId: loc.id,
+        code: loc.code,
+        name: loc.name,
+        current: loc.id === line.plannedLocationId,
+        promised: lp?.promisedDate ?? null,
+        backordered: lp?.backorderedQty ?? line.qty,
+        othersWorse: plan.lines.filter((l) => l.lineId !== lineId && isWorse(l))
+          .length,
+      };
+    });
+  }
+
   // internals
   /**
    * Dry run for AI previews: load the real input, let `tweak` change the in-memory copy
