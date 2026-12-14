@@ -83,7 +83,7 @@ export interface AuditEntry {
   after: unknown;
   reason: string | null;
   createdAt: string;
-  user: { name: string; role: Role };
+  user: { name: string; role: Role } | null; // null = the system (daily replan)
 }
 
 export interface OrderDetail {

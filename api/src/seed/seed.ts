@@ -24,6 +24,8 @@ import { ReceiptsService } from '../receipts/receipts.service';
 import { ReturnsService } from '../returns/returns.service';
 
 async function main() {
+  // The seed rebuilds everything itself; the background daily replan would race its deletes.
+  process.env.DAILY_REPLAN = 'off';
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error', 'warn'],
   });

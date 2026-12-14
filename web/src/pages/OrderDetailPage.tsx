@@ -176,7 +176,7 @@ export function OrderDetailPage() {
             <ul className="history">
               {order.audit.map((a) => (
                 <li key={a.id}>
-                  <div><strong>{actionLabel(a.action)}</strong> <span className="muted">by {a.user.name} · {when(a.createdAt)}</span></div>
+                  <div><strong>{actionLabel(a.action)}</strong> <span className="muted">by {a.user?.name ?? 'System (daily replan)'} · {when(a.createdAt)}</span></div>
                   {a.reason && <div className="small">“{a.reason}”</div>}
                 </li>
               ))}

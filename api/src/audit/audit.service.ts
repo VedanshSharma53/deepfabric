@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface AuditEntry {
-  userId: number;
+  userId: number | null; // null = the system (daily replan)
   action: string; // e.g. RECEIPT_RECEIVED
   entityType: string; // e.g. Receipt
   entityId: number;

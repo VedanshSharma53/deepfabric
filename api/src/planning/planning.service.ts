@@ -45,7 +45,7 @@ export class PlanningService {
 
   async run<T>(
     skuIds: number[],
-    userId: number,
+    userId: number | null,
     work: (tx: Tx) => Promise<T>,
   ): Promise<T> {
     const ids = [...new Set(skuIds)].sort((a, b) => a - b);
@@ -76,7 +76,7 @@ export class PlanningService {
   }
 
   /** Rebuild every SKU from scratch. Proves the stored plan is reproducible. */
-  async replanAll(userId: number): Promise<{ skus: number }> {
+  async replanAll(userId: number | null): Promise<{ skus: number }> {
     const skus = await this.prisma.sku.findMany({ select: { id: true } });
     await this.run(
       skus.map((s) => s.id),
@@ -112,7 +112,7 @@ export class PlanningService {
           storedPromise !== lp.promisedDate
         ) {
           mismatches.push(
-            `${sku.skuCode} line ${lp.lineId}: stored ${got} / engine ${want}`,
+            `${sku.skuCode} line ${lp.lineId}: stored ${got} promise ${storedPromise ?? 'none'} / engine ${want} promise ${lp.promisedDate ?? 'none'}`,
           );
         }
       }
@@ -223,7 +223,7 @@ export class PlanningService {
     return { input, lines: lines as LineWithOrder[], receipts };
   }
 
-  private async replanSku(tx: Tx, skuId: number, userId: number) {
+  private async replanSku(tx: Tx, skuId: number, userId: number | null) {
     const { input, lines, receipts } = await this.loadInput(tx, skuId);
     const plan = planSku(input);
 
@@ -270,7 +270,7 @@ export class PlanningService {
   private async syncExceptions(
     tx: Tx,
     skuId: number,
-    userId: number,
+    userId: number | null,
     plan: PlanResult,
     before: LineWithOrder[],
     openReceipts: Receipt[],
@@ -361,7 +361,12 @@ export class PlanningService {
       await this.resolve(tx, e, userId, 'Order left the plan');
   }
 
-  private async resolve(tx: Tx, e: PlanException, userId: number, why: string) {
+  private async resolve(
+    tx: Tx,
+    e: PlanException,
+    userId: number | null,
+    why: string,
+  ) {
     await tx.planException.update({
       where: { id: e.id },
       data: { status: 'RESOLVED', resolvedAt: new Date() },
@@ -473,8 +478,12 @@ export class PlanningService {
     const slipOpen = existing.find(
       (e) => e.orderLineId === line.id && e.type === 'PROMISE_SLIPPED',
     );
+    // A promise can't be earlier than today. When the date changes, an in-stock line promised
+    // "yesterday" is now promised "today": that is the calendar moving, not a slip.
     const worse = (from: string | null) =>
-      from !== null && (lp.promisedDate === null || lp.promisedDate > from);
+      from !== null &&
+      (lp.promisedDate === null ||
+        lp.promisedDate > (from > today ? from : today));
     if (slipOpen) {
       const old = slipOpen.details as { from?: string; cause?: string };
       const from = old.from ?? null;

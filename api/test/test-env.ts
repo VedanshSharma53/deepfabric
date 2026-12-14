@@ -22,3 +22,6 @@ process.env.DATABASE_URL = testDatabaseUrl();
 process.env.PLANNING_TODAY = '2026-12-08';
 // Tests never call a paid API: the AI features run on the rules fallback.
 process.env.AI_PROVIDER = 'fallback';
+// The ETag also changes every cache window (60 s by default). Tests compare ETags a few
+// milliseconds apart; a long window keeps a boundary from landing between them.
+process.env.READ_CACHE_TTL_MS = '3600000';

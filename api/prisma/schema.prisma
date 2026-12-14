@@ -329,7 +329,7 @@ model PlanException {
 
 model AuditLog {
   id              Int      @id @default(autoincrement())
-  userId          Int      @map("user_id")
+  userId          Int?     @map("user_id") // null = the system (daily replan)
   action          String   @db.VarChar(60)
   entityType      String   @map("entity_type") @db.VarChar(40)
   entityId        Int      @map("entity_id")
@@ -339,7 +339,7 @@ model AuditLog {
   aiInteractionId Int?     @map("ai_interaction_id")
   createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
 
-  user          User           @relation(fields: [userId], references: [id])
+  user          User?          @relation(fields: [userId], references: [id], onDelete: Restrict)
   aiInteraction AiInteraction? @relation(fields: [aiInteractionId], references: [id])
 
   @@index([entityType, entityId]) // "history of this order"

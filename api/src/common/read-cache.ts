@@ -29,6 +29,9 @@ const MAX_ENTRIES = 500;
  *
  * "today" is part of the version because promise dates and risk depend on the date.
  * The TTL is only a safety net for writes that skip the API (seed script, manual SQL).
+ * The ETag carries the same safety net: it also changes every TTL window, and it includes
+ * when this process started, so a browser's copy from before a restart (when the counter
+ * starts again at 0) is never confirmed as current.
  *
  * One process only. With several API servers, the counter and entries would move to Redis
  * so every server sees the same version.
@@ -36,6 +39,7 @@ const MAX_ENTRIES = 500;
 @Injectable()
 export class ReadCache {
   private version = 0;
+  private readonly started = Date.now().toString(36);
   private readonly entries = new Map<
     string,
     { body: unknown; expires: number }
@@ -47,7 +51,8 @@ export class ReadCache {
 
   /** Changes whenever the answer to any GET may have changed. Also used as the ETag. */
   tag(): string {
-    return `W/"v${this.version}-${this.clock.today()}"`;
+    const window = Math.floor(Date.now() / this.ttlMs);
+    return `W/"${this.started}.${window}.v${this.version}-${this.clock.today()}"`;
   }
 
   get(key: string): unknown {
