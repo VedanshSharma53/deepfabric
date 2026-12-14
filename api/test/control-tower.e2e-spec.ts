@@ -14,6 +14,7 @@ import {
   World,
 } from './helpers';
 import { INestApplication } from '@nestjs/common';
+import { DailyReplanService } from '../src/planning/daily-replan.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 let app: INestApplication;
@@ -150,6 +151,130 @@ describe('optimistic locking', () => {
   });
 });
 
+describe('catalog', () => {
+  it('creates and edits SKUs and locations, audited; codes cannot be changed', async () => {
+    const sku = await as(w, w.planner)
+      .post('/skus', { skuCode: 'SKU-NEW', name: 'New thing', leadTimeDays: 7 })
+      .expect(201);
+    await as(w, w.planner)
+      .patch(`/skus/${sku.body.id}`, { name: 'Renamed', leadTimeDays: null })
+      .expect(200);
+    await as(w, w.planner)
+      .patch(`/skus/${sku.body.id}`, { skuCode: 'SKU-OTHER' })
+      .expect(400);
+    expect(
+      await prisma.sku.findUniqueOrThrow({ where: { id: sku.body.id } }),
+    ).toMatchObject({
+      skuCode: 'SKU-NEW',
+      name: 'Renamed',
+      leadTimeDays: null,
+    });
+
+    await as(w, w.planner)
+      .patch(`/locations/${w.BLR}`, { name: 'Bengaluru DC' })
+      .expect(200);
+    await as(w, w.planner)
+      .patch('/locations/999999', { name: 'Nowhere' })
+      .expect(404);
+    expect(
+      await prisma.auditLog.findMany({
+        where: { action: { in: ['SKU_UPDATED', 'LOCATION_UPDATED'] } },
+        select: { action: true, userId: true },
+      }),
+    ).toEqual([
+      { action: 'SKU_UPDATED', userId: w.planner },
+      { action: 'LOCATION_UPDATED', userId: w.planner },
+    ]);
+  });
+});
+
+describe('order edits after confirmation', () => {
+  async function edit(orderId: number, lines: object[]) {
+    const { version } = await prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+    });
+    return as(w, w.planner).patch(`/orders/${orderId}`, { version, lines });
+  }
+  const linesOf = (orderId: number) =>
+    prisma.orderLine.findMany({
+      where: { orderId },
+      orderBy: { lineNo: 'asc' },
+    });
+
+  it('qty up → backorder; add a line; remove it again: each edit replans, nothing double-counts', async () => {
+    await addStock(w, w.HYD, 6);
+    const o = await order(w, 4);
+    const first = o.lines[0].id;
+
+    await edit(o.id, [{ id: first, skuId: w.sku, qty: 8 }]).then((r) =>
+      expect(r.status).toBe(200),
+    );
+    expect((await linesOf(o.id))[0].backorderedQty).toBe(2);
+
+    // 3 + a new line of 2 = 5 ≤ 6 in stock: the backorder clears and its exception resolves.
+    await edit(o.id, [
+      { id: first, skuId: w.sku, qty: 3 },
+      { skuId: w.sku, qty: 2 },
+    ]).then((r) => expect(r.status).toBe(200));
+    let lines = await linesOf(o.id);
+    expect(
+      lines.map((l) => [l.qty, l.qty - l.backorderedQty, l.backorderedQty]),
+    ).toEqual([
+      [3, 3, 0],
+      [2, 2, 0],
+    ]);
+    expect(
+      await prisma.planException.count({
+        where: { orderLineId: first, type: 'BACKORDER', status: 'OPEN' },
+      }),
+    ).toBe(0);
+
+    // Leaving a line out of the list removes it and frees its units.
+    await edit(o.id, [{ id: first, skuId: w.sku, qty: 3 }]).then((r) =>
+      expect(r.status).toBe(200),
+    );
+    lines = await linesOf(o.id);
+    expect(lines).toHaveLength(1);
+    expect(
+      await prisma.allocation.aggregate({
+        where: { skuId: w.sku },
+        _sum: { qty: true },
+      }),
+    ).toEqual({ _sum: { qty: 3 } });
+    await planIsReproducible();
+  });
+});
+
+describe('bulk create', () => {
+  const bulkOrder = (orderNumber: string) => ({
+    orderNumber,
+    customerName: 'Bulk customer',
+    priority: 'MED',
+    confirm: true,
+    lines: [{ skuId: w.sku, qty: 2 }],
+  });
+
+  it('creates and plans many orders in one call; a duplicate number rejects the whole batch', async () => {
+    await addStock(w, w.HYD, 5);
+    const ok = await as(w, w.planner).post('/orders/bulk', {
+      orders: ['B-1', 'B-2', 'B-3'].map(bulkOrder),
+    });
+    expect(ok.status).toBe(201);
+    const lines = await prisma.orderLine.findMany({
+      where: { order: { orderNumber: { in: ['B-1', 'B-2', 'B-3'] } } },
+    });
+    expect(lines.reduce((s, l) => s + l.qty - l.backorderedQty, 0)).toBe(5);
+    expect(lines.reduce((s, l) => s + l.backorderedQty, 0)).toBe(1);
+
+    const dup = await as(w, w.planner).post('/orders/bulk', {
+      orders: ['B-4', 'B-1'].map(bulkOrder),
+    });
+    expect(dup.status).toBe(409);
+    expect(await prisma.order.count({ where: { orderNumber: 'B-4' } })).toBe(0);
+    await planIsReproducible();
+  });
+});
+
 describe('replanning', () => {
   it('adding stock re-plans: the backorder clears and its exception auto-resolves', async () => {
     await addStock(w, w.HYD, 4);
@@ -172,6 +297,29 @@ describe('replanning', () => {
       }),
     ).toBe(1);
     await planIsReproducible();
+  });
+
+  it('a new day replans: in-stock promises move to the new today, with no false PROMISE_SLIPPED', async () => {
+    await addStock(w, w.HYD, 10);
+    const o = await order(w, 4);
+    try {
+      process.env.PLANNING_TODAY = '2026-12-09';
+      // Yesterday's stored plan still promises 8 Dec: out of date.
+      const stale = await as(w, w.planner).get('/admin/plan-check');
+      expect(stale.body.ok).toBe(false);
+
+      await app.get(DailyReplanService).replanIfNewDay();
+      const line = await lineOf(w, o.id);
+      expect(line.promisedDate?.toISOString().slice(0, 10)).toBe('2026-12-09');
+      expect(
+        await prisma.planException.count({
+          where: { orderLineId: line.id, type: 'PROMISE_SLIPPED' },
+        }),
+      ).toBe(0);
+      await planIsReproducible();
+    } finally {
+      process.env.PLANNING_TODAY = '2026-12-08';
+    }
   });
 
   it('cancelling an order releases its stock to the next order in line', async () => {
